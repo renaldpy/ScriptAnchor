@@ -1,0 +1,3 @@
+from pipeline.build_segment_alignment import segment_alignment
+
+segment_alignment()

@@ -1,0 +1,52 @@
+CONTRACTIONS = {
+    # 1. Subject + Verb Contractions
+    "i'm": ["i", "am"],
+    "you're": ["you", "are"],
+    "he's": ["he", "is"],
+    "she's": ["she", "is"],
+    "it's": ["it", "is"],
+    "we're": ["we", "are"],
+    "they're": ["they", "are"],
+    "i've": ["i", "have"],
+    "you've": ["you", "have"],
+    "we've": ["we", "have"],
+    "they've": ["they", "have"],
+    "i'll": ["i", "will"],
+    "he'll": ["he", "will"],
+    "they'll": ["they", "will"],
+    
+    # 2. Negative Contractions
+    "isn't": ["is", "not"],
+    "aren't": ["are", "not"],
+    "wasn't": ["was", "not"],
+    "weren't": ["were", "not"],
+    "don't": ["do", "not"],
+    "doesn't": ["does", "not"],
+    "didn't": ["did", "not"],
+    "hasn't": ["has", "not"],
+    "haven't": ["have", "not"],
+    "hadn't": ["had", "not"],
+    "won't": ["will", "not"],
+    "wouldn't": ["would", "not"],
+    "can't": ["can", "not"],
+    "couldn't": ["could", "not"],
+    "shouldn't": ["should", "not"],
+    "mightn't": ["might", "not"],
+    
+    # 3. Modal + Have Contractions
+    "could've": ["could", "have"],
+    "would've": ["would", "have"],
+    "should've": ["should", "have"],
+    "might've": ["might", "have"],
+    "must've": ["must", "have"],
+    "may've": ["may", "have"],
+    
+    # 4. Question Word Contractions
+    "what's": ["what", "is"],
+    "where's": ["where", "is"],
+    "who's": ["who", "is"],
+    "how's": ["how", "is"],
+    "when's": ["when", "is"],
+    "why's": ["why", "is"],
+    "who'll": ["who", "will"],
+}

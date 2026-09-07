@@ -169,3 +169,14 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# Alignment pipeline working data (audio, models, generated artifacts --
+# not source code, kept local only)
+/Data/
+/Exports/
+/Meta/
+/Models_Transcribe/
+/Narration/
+/RECORDINGS/
+main_show.zip
+*.pkl

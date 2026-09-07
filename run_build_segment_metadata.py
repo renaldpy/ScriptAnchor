@@ -1,0 +1,3 @@
+from pipeline.build_segment_metadata import segment_metadata
+
+segment_metadata()
