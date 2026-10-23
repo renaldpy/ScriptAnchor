@@ -386,6 +386,12 @@ class Recording:
 
     segments: list[RecordingSegment]
 
+    # Full media length in seconds (ffprobe), falling back to the last
+    # timed word's end only when the file can't be probed. This is the
+    # source_end of every exported clip -- the whole file, never a
+    # transcript-derived sub-range.
+    duration: float
+
 
 # ==========================================================
 #   EVALUATE WINDOW SEGMENTS

@@ -49,6 +49,7 @@ loader silently deciding "no timestamp" means "doesn't exist."
 import json
 from pathlib import Path
 
+from utils.io import probe_duration
 from utils.models import Recording, RecordingSegment, RecordingWord
 
 
@@ -154,7 +155,28 @@ def load_recording(raw_result_path: str, id_offset: int = 0) -> Recording:
     return Recording(
         recording_file=recording_file,
         segments=segments,
+        duration=_media_duration(recording_file, segments),
     )
+
+
+def _media_duration(recording_file: str, segments: list[RecordingSegment]) -> float:
+    """
+    The real file length via ffprobe. The last timed word's end is only
+    a fallback: it cuts off trailing silence/breath (measured 1.2s
+    median, up to 6.3s, on this project's recordings), which would
+    export a truncated clip instead of the whole file.
+    """
+    probed = probe_duration(recording_file)
+    if probed is not None:
+        return probed
+
+    word_ends = [w.end for s in segments for w in s.words if w.end is not None]
+    fallback = max(word_ends) if word_ends else max((s.end for s in segments), default=0.0)
+    print(
+        f"  [warn] ffprobe could not read {recording_file!r}; using last "
+        f"word end ({fallback:.3f}s) as its duration -- the tail may be cut."
+    )
+    return fallback
 
 
 def load_all_recordings(raw_results_dir: str) -> list[Recording]:

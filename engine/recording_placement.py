@@ -262,28 +262,6 @@ def _reject_outliers(anchors: list[Anchor]) -> list[Anchor]:
     return inliers if inliers else list(anchors)
 
 
-def _recording_duration(recording: Recording) -> float:
-    """
-    Prefers the latest known RecordingWord.end across every segment
-    falls back to segment.end if a
-    recording somehow has no words at all.
-
-    Placeholder words can have end=None, so those are excluded from
-    this max() -- a None value would either crash the comparison or
-    (worse, if it happened to compare as "less than" every float)
-    silently produce a too-short duration.
-    """
-    word_ends = [
-        w.end for s in recording.segments for w in s.words
-        if w.end is not None
-    ]
-    if word_ends:
-        return max(word_ends)
-
-    segment_ends = [s.end for s in recording.segments]
-    return max(segment_ends) if segment_ends else 0.0
-
-
 def build_recording_placement(
     recording: Recording,
     recording_alignment: RecordingAlignment | None,
@@ -329,7 +307,7 @@ def build_recording_placement(
 
     reliable = (len(inliers) / len(anchors)) >= RELIABLE_INLIER_FRACTION
 
-    recording_duration = _recording_duration(recording)
+    recording_duration = recording.duration
 
     return RecordingPlacement(
         recording_file=recording.recording_file,

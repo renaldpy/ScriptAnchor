@@ -21,7 +21,7 @@ before, just now representing the FULL file instead of one WhisperX
 chunk:
 
     recording_start = 0.0
-    recording_end   = the recording's own full real duration
+    recording_end   = recording.duration (real file length, ffprobe)
     timeline_start  = recording_alignment.first_word
     timeline_end    = recording_alignment.last_word
 
@@ -44,28 +44,6 @@ from utils.models import (
     TimelineSegment,
     RecordingTimelineLayout,
 )
-
-
-def _recording_duration(recording: Recording) -> float:
-    """
-    The recording's own full real-world duration -- the latest known
-    RecordingWord.end across every segment (a transcription-derived
-    proxy for true media duration; exact physical file duration is a
-    separate concern, same caveat as everywhere else in this
-    project), falling back to the latest segment.end if the recording
-    somehow has no timed words at all.
-    """
-    word_ends = [
-        w.end
-        for s in recording.segments
-        for w in s.words
-        if w.end is not None
-    ]
-    if word_ends:
-        return max(word_ends)
-
-    segment_ends = [s.end for s in recording.segments]
-    return max(segment_ends) if segment_ends else 0.0
 
 
 def _preview_text(recording: Recording, limit: int = 200) -> str:
@@ -94,7 +72,7 @@ def build_recording_timeline_layout(
     if recording_alignment is None:
         return None
 
-    recording_duration = _recording_duration(recording)
+    recording_duration = recording.duration
 
     whole_recording_segment = TimelineSegment(
         # Representative id for provenance/debugging only -- the
