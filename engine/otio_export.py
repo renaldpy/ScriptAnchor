@@ -31,16 +31,47 @@ throughout this stage:
         later clip's timeline position is unaffected) and recorded in
         `missing_media` -- never a silently broken reference.
 
+Export options (D13, D23, D24), all optional and off by default -- with
+none of them, the output is identical to before:
+
+  * markers (D13): `markers` is a sequence of BreakLike objects (duck
+    typed; this module does not import engine/chain_timeline.py). Each
+    becomes a zero-duration otio Marker on the timeline's top-level
+    stack (`timeline.tracks.markers`), sorted by time, named
+    "Script words A-B not recorded" ("Script word N not recorded" when
+    A == B). UNVERIFIED: whether DaVinci Resolve displays stack-level
+    markers from an OTIO import. Do not assume it does.
+  * unused track (D16/D24): a track whose clips ALL have reason
+    "unknown" is named "Unused"; every other track keeps an empty name.
+  * clip metadata (D24): `clip_metadata` maps recording_file -> plain
+    JSON-serialisable dict, stored as "whisperx_chain" next to the
+    unchanged "whisperx_alignment" entry.
+
 Both share one internal per-track builder (_build_otio_track) so the
 strict/graceful behavior difference is a single flag, not two
 separately-maintained copies of the same construction logic.
 """
 
+import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Protocol
 
 import opentimelineio as otio
 
+from engine.timeline_export import seconds_to_frame
 from utils.models import ExportTimeline, ExportClip, OtioBuildResult
+
+UNUSED_TRACK_NAME = "Unused"
+UNUSED_REASON = "unknown"
+
+
+class BreakLike(Protocol):
+    """A place where script words have no recording (duck-typed)."""
+
+    timeline_time: float  # seconds
+    first_missing_word: int
+    last_missing_word: int
 
 RECORDINGS_DIR = Path("RECORDINGS").resolve()
 
@@ -98,7 +129,51 @@ def _clip_name(clip: ExportClip) -> str:
     return Path(clip.recording_file).name
 
 
-def _build_otio_clip(clip: ExportClip, fps: float) -> otio.schema.Clip:
+def _validated_chain_metadata(
+    recording_file: str, metadata: Mapping[str, object]
+) -> dict:
+    """Return a plain-dict copy, or raise ValueError naming the recording."""
+
+    try:
+        return json.loads(json.dumps(metadata))
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"clip_metadata for {recording_file!r} is not JSON-serialisable: "
+            f"{error}"
+        ) from error
+
+
+def _marker_name(first: int, last: int) -> str:
+    if first == last:
+        return f"Script word {first} not recorded"
+    return f"Script words {first}-{last} not recorded"
+
+
+def _add_markers(
+    timeline: otio.schema.Timeline, markers: Sequence[BreakLike], fps: float
+) -> None:
+    """Add zero-duration stack markers, sorted by time (D13)."""
+
+    for item in sorted(markers, key=lambda m: m.timeline_time):
+        start = otio.opentime.RationalTime(
+            seconds_to_frame(item.timeline_time, fps), rate=fps
+        )
+        timeline.tracks.markers.append(
+            otio.schema.Marker(
+                name=_marker_name(item.first_missing_word, item.last_missing_word),
+                marked_range=otio.opentime.TimeRange(
+                    start_time=start,
+                    duration=otio.opentime.RationalTime(0, rate=fps),
+                ),
+            )
+        )
+
+
+def _build_otio_clip(
+    clip: ExportClip,
+    fps: float,
+    chain: Mapping[str, object] | None = None,
+) -> otio.schema.Clip:
     """
     One ExportClip -> one OTIO Clip.
 
@@ -132,20 +207,26 @@ def _build_otio_clip(clip: ExportClip, fps: float) -> otio.schema.Clip:
         duration=otio.opentime.RationalTime(clip.source_end_frame, rate=fps),
     )
 
+    # Informational only (not cut boundaries) -- visible in Resolve's
+    # clip metadata and in any OTIO inspector.
+    metadata: dict = {
+        "whisperx_alignment": {
+            "master_first_word": clip.master_first_word,
+            "master_last_word": clip.master_last_word,
+            "transcript_file": clip.transcript_file,
+            "role": clip.reason,
+        }
+    }
+    if chain is not None:
+        metadata["whisperx_chain"] = _validated_chain_metadata(
+            clip.recording_file, chain
+        )
+
     return otio.schema.Clip(
         name=_clip_name(clip),
         media_reference=media_reference,
         source_range=source_range,
-        # Informational only (not cut boundaries) -- visible in Resolve's
-        # clip metadata and in any OTIO inspector.
-        metadata={
-            "whisperx_alignment": {
-                "master_first_word": clip.master_first_word,
-                "master_last_word": clip.master_last_word,
-                "transcript_file": clip.transcript_file,
-                "role": clip.reason,
-            }
-        },
+        metadata=metadata,
     )
 
 
@@ -162,6 +243,7 @@ def _build_otio_track(
     export_track,
     fps: float,
     skip_missing_media: bool,
+    clip_metadata: Mapping[str, Mapping[str, object]] | None = None,
 ) -> tuple[otio.schema.Track, list[str], int, int]:
     """
     Shared per-track builder used by both build_otio_timeline()
@@ -182,8 +264,10 @@ def _build_otio_track(
     Returns (track, missing_media_files, clips_written, clips_skipped).
     """
 
+    clips = export_track.clips
+    is_unused = bool(clips) and all(c.reason == UNUSED_REASON for c in clips)
     track = otio.schema.Track(
-        name="",  # Step 9.34: naming ("A1"/"A2") is an
+        name=UNUSED_TRACK_NAME if is_unused else "",  # Step 9.34: naming ("A1"/"A2") is an
                   # export-configuration concern applied by the
                   # driver script, not hard-coded here. Empty string,
                   # not None -- otio.schema.Track's constructor
@@ -230,7 +314,8 @@ def _build_otio_track(
             track.append(_build_otio_gap(clip_duration_frames, fps))
 
         else:
-            track.append(_build_otio_clip(clip, fps))
+            chain = (clip_metadata or {}).get(clip.recording_file)
+            track.append(_build_otio_clip(clip, fps, chain))
             clips_written += 1
 
         cursor_frame = clip.timeline_end_frame
@@ -238,8 +323,15 @@ def _build_otio_track(
     return track, missing, clips_written, clips_skipped
 
 
-def build_otio_timeline(export_timeline: ExportTimeline) -> otio.schema.Timeline:
+def build_otio_timeline(
+    export_timeline: ExportTimeline,
+    markers: Sequence[BreakLike] = (),
+    clip_metadata: Mapping[str, Mapping[str, object]] | None = None,
+) -> otio.schema.Timeline:
     """
+    Optional `markers` / `clip_metadata`: see the module docstring.
+    Marker display in DaVinci Resolve is UNVERIFIED.
+
     Strict conversion. Raises ValueError if ANY referenced recording
     file does not exist on disk (Step 9.30) -- checked for every clip
     up front, so the error reports the FULL list of missing files at
@@ -271,14 +363,23 @@ def build_otio_timeline(export_timeline: ExportTimeline) -> otio.schema.Timeline
     for export_track in export_timeline.tracks:
         track, _missing, _written, _skipped = _build_otio_track(
             export_track, export_timeline.fps, skip_missing_media=False,
+            clip_metadata=clip_metadata,
         )
         timeline.tracks.append(track)
 
+    _add_markers(timeline, markers, export_timeline.fps)
     return timeline
 
 
-def build_otio_timeline_result(export_timeline: ExportTimeline) -> OtioBuildResult:
+def build_otio_timeline_result(
+    export_timeline: ExportTimeline,
+    markers: Sequence[BreakLike] = (),
+    clip_metadata: Mapping[str, Mapping[str, object]] | None = None,
+) -> OtioBuildResult:
     """
+    Accepts the same optional `markers` / `clip_metadata` as
+    build_otio_timeline() and forwards them.
+
     Graceful conversion. A clip whose media file is missing is
     excluded from the resulting OTIO timeline (replaced with a
     same-duration Gap, preserving every other clip's real timeline
@@ -296,12 +397,15 @@ def build_otio_timeline_result(export_timeline: ExportTimeline) -> OtioBuildResu
 
         track, missing, written, skipped = _build_otio_track(
             export_track, export_timeline.fps, skip_missing_media=True,
+            clip_metadata=clip_metadata,
         )
 
         timeline.tracks.append(track)
         all_missing.extend(missing)
         total_written += written
         total_skipped += skipped
+
+    _add_markers(timeline, markers, export_timeline.fps)
 
     return OtioBuildResult(
         otio_timeline=timeline,

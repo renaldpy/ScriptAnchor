@@ -45,6 +45,8 @@ established in engine/audio_clip_planner.py (Step 7):
         for why.
 """
 
+import math
+
 from utils.models import (
     AudioClipPlan,
     MultitrackTimelinePlan,
@@ -83,6 +85,15 @@ def seconds_to_frame(seconds: float, fps: float) -> int:
 
 def frame_to_seconds(frame: int, fps: float) -> float:
     return frame / fps
+
+
+def _validate_fps(fps: float) -> None:
+    """D23: fps is a user option with no default; reject nan, inf, <= 0."""
+
+    if not math.isfinite(fps) or fps <= 0:
+        raise ValueError(
+            f"settings.fps must be a finite number > 0, got {fps!r}."
+        )
 
 
 # --------------------------------------------------
@@ -324,7 +335,11 @@ def build_export_plan(
     Most callers should use build_export_plan_result() instead -- see
     that function for why this stage shouldn't abort the whole export
     over one bad clip or one bad track.
+
+    D23: settings.fps must be finite and > 0 (ValueError naming `fps`).
     """
+
+    _validate_fps(settings.fps)
 
     if track_plan.timeline_end < track_plan.timeline_start:
         raise ValueError(
@@ -392,6 +407,8 @@ def build_export_plan_result(
     itself is malformed -- that's not "some clips are bad", it's
     "there is no valid coordinate system to place anything in".
     """
+
+    _validate_fps(settings.fps)  # invalid settings are not a per-clip problem
 
     errors: list[str] = []
     warnings: list[str] = []
