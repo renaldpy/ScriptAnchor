@@ -23,7 +23,6 @@ The placement decisions live in engine/phase1_timeline.py. This file
 only loads the data, runs that seam, writes the exports, and reports.
 """
 
-import pickle
 import sys
 from pathlib import Path
 
@@ -33,19 +32,20 @@ from engine.otio_export import (
     write_otio,
     write_xmeml,
 )
-from engine.phase1_timeline import Phase1Timeline, RecordingInput, build_phase1_timeline
+from engine.phase1_timeline import Phase1Timeline, build_phase1_timeline
 from engine.recording_alignment_builder import build_all_recording_alignments
 from engine.recording_loader import load_all_recordings
-from engine.recording_placement import collect_anchors
 from engine.recording_timeline_layout import build_all_recording_timeline_layouts
 from engine.timeline_export import build_export_plan
-from utils.io import transcript_path
-from utils.models import Recording, RecordingAlignment, TimelineExportSettings
-
-SEGMENT_ALIGNMENTS_PATH = Path("Data/segment_alignments.pkl")
-SEGMENT_METADATA_PATH = Path("Data/segment_metadata.pkl")
-ALIGNMENTS_PATH = Path("Data/alignment_debug.pkl")
-RAW_RESULTS_DIR = Path("Meta/Raw_Results")
+from utils.models import TimelineExportSettings
+from utils.phase1_inputs import (
+    ALIGNMENTS_PATH,
+    RAW_RESULTS_DIR,
+    SEGMENT_ALIGNMENTS_PATH,
+    SEGMENT_METADATA_PATH,
+    build_inputs as _build_inputs,
+    load_by_id as _load_by_id,
+)
 
 EXPORT_DIR = Path("Exports")
 OTIO_PATH = EXPORT_DIR / "Master_Aligned_Audio.otio"
@@ -73,36 +73,6 @@ def validate_inputs() -> None:
             "Required Phase 1 input(s) missing:\n"
             + "\n".join(f"  - {path}" for path in missing)
         )
-
-
-def _load_by_id(path: Path, id_field: str) -> dict[int, object]:
-    with open(path, "rb") as handle:
-        items = pickle.load(handle)
-    return {getattr(item, id_field): item for item in items}
-
-
-def _build_inputs(
-    recordings: list[Recording],
-    recording_alignments: dict[str, RecordingAlignment],
-) -> list[RecordingInput]:
-    segment_alignments = _load_by_id(SEGMENT_ALIGNMENTS_PATH, "segment_id")
-    alignments = _load_by_id(ALIGNMENTS_PATH, "segment_id")
-    segment_metadata = _load_by_id(SEGMENT_METADATA_PATH, "id")
-
-    inputs = []
-    for recording in recordings:
-        anchors, _skipped = collect_anchors(
-            recording, segment_alignments, alignments, segment_metadata,
-        )
-        inputs.append(
-            RecordingInput(
-                recording=recording,
-                recording_alignment=recording_alignments.get(recording.recording_file),
-                anchors=tuple(anchors),
-                transcript_file=transcript_path(recording.recording_file),
-            )
-        )
-    return inputs
 
 
 def _write_report(timeline: Phase1Timeline, export_summary: dict) -> None:
