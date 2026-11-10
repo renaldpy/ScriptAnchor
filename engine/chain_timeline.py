@@ -158,17 +158,19 @@ def build_chain_timeline(
         name = item.evidence.recording_file
         times = _usable_times(item)
         reason = _unknown_reason(item, times)
-        start: Optional[float] = 0.0 if not refs else None
+        start = 0.0  # the root; later recordings are aligned below
         if reason is None and refs:
-            start = _align(times, refs)
-            if start is None:
+            aligned = _align(times, refs)
+            if aligned is None:
                 reason = JOIN_PENDING_TEXT
+            else:
+                start = aligned
         if reason is not None:
             unknown.append(_unknown_clip(item))
             warnings.append(f"{name}: unknown, {reason}")
             continue
         placed_items.append(item)
-        starts[name] = start if start is not None else 0.0
+        starts[name] = start
         refs.append((times, starts[name]))
     final = _shifted(starts)
     clips = sorted(

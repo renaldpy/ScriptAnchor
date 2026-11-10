@@ -74,12 +74,13 @@ def test_alignment_reference_is_earliest_placed_recording():
 
 
 def test_negative_start_shifts_timeline_to_origin():
-    a = rec("a.wav", {10: 1.0}, order=0)
-    b = rec("b.wav", {10: 2.0}, order=1)
+    a = rec("a.wav", {10: 0.1}, order=0)
+    b = rec("b.wav", {10: 0.7}, order=1)  # raw start 0.1 - 0.7 = -0.6
     s = starts(build_chain_timeline([a, b], SETTINGS))
     assert min(s.values()) == 0.0
     assert s["b.wav"] == 0.0
-    assert s["a.wav"] == pytest.approx(1.0, abs=1e-3)
+    assert s["a.wav"] == 0.6
+    assert s["a.wav"] - s["b.wav"] == 0.6
 
 
 def test_recording_without_anchors_is_unknown_not_error():
@@ -93,16 +94,21 @@ def test_recording_without_anchors_is_unknown_not_error():
 
 
 def test_stray_segment_anchors_are_ignored_for_alignment():
-    a = rec("a.wav", {10: 1.0, 11: 1.5})
-    # word 5 is a stray anchor, not in anchored_words
-    b = rec("b.wav", {10: 0.4, 11: 0.9}, extra=(Anchor(5, 0.1, 1.0),),
-            order=1)
+    # word 5 is in A's anchored words but only a stray anchor in B: if the
+    # anchored_words filter were missing, word 5 would be the smallest shared
+    # word and B would start at 0.2 - 0.1 = 0.1 instead of 0.6.
+    a = rec("a.wav", {5: 0.2, 10: 1.0, 11: 1.5}, order=0)
+    b = rec("b.wav", {10: 0.4, 11: 0.9}, extra=(Anchor(5, 0.1, 1.0),), order=1)
+    assert b.evidence.anchored_words == (10, 11)
     s = starts(build_chain_timeline([a, b], SETTINGS))
     assert s["b.wav"] == pytest.approx(0.6, abs=1e-3)
+
+
+def test_recordings_with_only_stray_anchors_are_unknown():
+    a = rec("a.wav", {10: 1.0, 11: 1.5})
     stray_only = rec("c.wav", {5: 0.2}, first=5, anchored=[], order=2)
-    c_in = rec("d.wav", {5: 0.3}, first=1, anchored=[], order=3)
-    result = build_chain_timeline([a, stray_only, c_in], SETTINGS)
-    assert {c.recording_file for c in result.unknown_clips} == {"c.wav", "d.wav"}
+    result = build_chain_timeline([a, stray_only], SETTINGS)
+    assert [c.recording_file for c in result.unknown_clips] == ["c.wav"]
 
 
 def test_placed_fragment_without_anchored_words_is_unknown():
@@ -136,22 +142,44 @@ def test_recording_sharing_no_word_is_unknown_with_join_pending_reason():
     assert "join" in result.warnings[0] and "b.wav" in result.warnings[0]
 
 
-def test_processing_order_first_word_then_order_key_then_name():
-    late = rec("a_late.wav", {10: 1.0, 12: 2.0}, first=12, order=0)
-    early = rec("z_early.wav", {10: 1.0, 12: 2.0}, first=10, order=9)
+def test_processing_order_first_word_decides_root():
+    # z has the lower first word, so it is the root even though its name and
+    # order_key sort later; a_late is then aligned on word 12: 0 + 2.0 - 1.0.
+    late = rec("a_late.wav", {12: 1.0}, first=12, order=0)
+    early = rec("z_early.wav", {10: 0.5, 12: 2.0}, first=10, order=9)
     s = starts(build_chain_timeline([late, early], SETTINGS))
-    assert s["z_early.wav"] == 0.0 and s["a_late.wav"] == 0.0
-    # identical keys except name: lower name is the root, both kept
-    x = rec("x.wav", {10: 1.0}, order=1)
-    y = rec("y.wav", {10: 3.0}, order=1)
-    s = starts(build_chain_timeline([y, x], SETTINGS))
-    assert set(s) == {"x.wav", "y.wav"}
-    assert s["y.wav"] == 0.0 and s["x.wav"] == pytest.approx(2.0, abs=1e-3)
-    # order_key beats name
-    p = rec("p.wav", {10: 1.0}, order=2)
-    q = rec("q.wav", {10: 3.0}, order=1)
-    s = starts(build_chain_timeline([p, q], SETTINGS))
-    assert s["q.wav"] == 0.0 and s["p.wav"] == pytest.approx(2.0, abs=1e-3)
+    assert s["z_early.wav"] == 0.0
+    assert s["a_late.wav"] == pytest.approx(1.0, abs=1e-3)
+
+
+def _trio(first_name, second_name, first_key, second_key):
+    """Two root candidates that agree on word 10 but differ on word 20, plus c.
+
+    c shares only word 20, so its start depends on which candidate was
+    processed (and placed) first: 2.0 - 0.5 = 1.5 via x, 3.0 - 0.5 = 2.5 via y.
+    """
+    x = rec(first_name, {10: 1.0, 20: 2.0}, order=first_key)
+    y = rec(second_name, {10: 1.0, 20: 3.0}, order=second_key)
+    c = rec("c.wav", {20: 0.5}, first=11, order=0)
+    return starts(build_chain_timeline([c, y, x], SETTINGS))
+
+
+def test_processing_order_order_key_beats_name():
+    # "z" has the lower order_key, so it is processed (and rooted) first.
+    assert _trio("z.wav", "a.wav", 1, 2)["c.wav"] == pytest.approx(1.5, abs=1e-3)
+
+
+def test_processing_order_name_breaks_remaining_ties():
+    assert _trio("b.wav", "a.wav", 1, 1)["c.wav"] == pytest.approx(2.5, abs=1e-3)
+    assert _trio("a.wav", "b.wav", 1, 1)["c.wav"] == pytest.approx(1.5, abs=1e-3)
+
+
+def test_processing_order_first_word_beats_order_key():
+    x = rec("x.wav", {10: 1.0, 20: 2.0}, first=10, order=5)
+    y = rec("y.wav", {10: 1.0, 20: 3.0}, first=9, order=0)
+    c = rec("c.wav", {20: 0.5}, first=11, order=0)
+    s = starts(build_chain_timeline([c, x, y], SETTINGS))
+    assert s["c.wav"] == pytest.approx(2.5, abs=1e-3)  # via y (lower first word)
 
 
 def test_identical_recordings_both_kept():
@@ -182,3 +210,47 @@ def test_deterministic_and_inputs_not_mutated():
 def test_empty_input():
     result = build_chain_timeline([], SETTINGS)
     assert result == ChainResult((), (), (), ())
+
+
+def test_alignment_uses_smallest_shared_word_not_first_anchor():
+    a = rec("a.wav", {10: 1.0, 11: 1.5, 12: 2.0}, order=0)
+    b = rec("b.wav", {9: 0.1, 11: 0.9, 12: 1.4}, first=10, order=1)
+    s = starts(build_chain_timeline([a, b], SETTINGS))
+    assert s["b.wav"] == pytest.approx(0.6, abs=1e-3)
+
+
+def test_chain_of_takes_aligns_each_on_its_own_reference():
+    a = rec("a.wav", {10: 1.0}, order=0)
+    b = rec("b.wav", {10: 0.5, 20: 1.5}, order=1)  # start 0.5
+    c = rec("c.wav", {20: 0.25}, first=20, order=2)  # shares only with b
+    s = starts(build_chain_timeline([a, b, c], SETTINGS))
+    assert s["a.wav"] == 0.0
+    assert s["b.wav"] == pytest.approx(0.5, abs=1e-3)
+    assert s["c.wav"] == pytest.approx(1.75, abs=1e-3)
+
+
+def test_duplicate_anchors_keep_smallest_recording_time():
+    a = rec("a.wav", {10: 1.0}, order=0)
+    b = rec("b.wav", {10: 0.4}, order=1,
+            extra=(Anchor(10, 0.9, 1.0), Anchor(10, 0.7, 1.0)))
+    s = starts(build_chain_timeline([a, b], SETTINGS))
+    assert s["b.wav"] == pytest.approx(0.6, abs=1e-3)
+
+
+def test_placed_recording_without_first_word_does_not_crash():
+    ev = evidence("n.wav", None, None, (10,))
+    odd = ChainInput(ev, (Anchor(10, 0.5, 1.0),), 10.0, 0.0, 10.0, 0.0, "")
+    a = rec("a.wav", {10: 1.0})
+    result = build_chain_timeline([odd, a], SETTINGS)
+    assert starts(result)["a.wav"] == 0.0
+    assert starts(result)["n.wav"] == pytest.approx(0.5, abs=1e-3)
+
+
+def test_reference_is_earliest_processed_not_most_shared_words():
+    a = rec("a.wav", {10: 1.0, 30: 2.0}, order=0)
+    b = rec("b.wav", {10: 0.5, 20: 1.0, 21: 2.0}, first=11, order=1)  # start 0.5
+    c = rec("c.wav", {30: 0.5, 20: 0.4, 21: 1.4}, first=40, order=2)
+    # c shares 1 word with a and 2 with b.  Earliest (a): 2.0 - 0.5 = 1.5.
+    # Most shared words (b), smallest shared word 20: 0.5 + 1.0 - 0.4 = 1.1.
+    s = starts(build_chain_timeline([a, b, c], SETTINGS))
+    assert s["c.wav"] == pytest.approx(1.5, abs=1e-3)
