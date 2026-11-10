@@ -1,9 +1,20 @@
 """Placement evidence for one recording (gap B, D17-D20).
 
 Pure module: plain data in, plain data out.  This step implements the
-region rule (D20).  Fragment and tie handling (D17-D19) and the decisions
-file override (D25) are added later; ``sentence_ranges`` and ``override``
-are accepted now so the call signature stays stable.
+region rule (D20) and fragment/tie handling (D17-D19).  The decisions file
+override (D25) is added later; ``override`` is accepted now so the call
+signature stays stable.
+
+Fragments (D17-D19): a recording with 1..``short_fragment_words`` unique
+matched words skips the region logic and is placed from its candidates.  A
+candidate equal to a whole master sentence (``sentence_ranges``) is preferred;
+otherwise any candidate is accepted.  Several equally good candidates make the
+recording ``unknown`` with the tied candidates listed.  A fragment with no
+candidate data falls back to the region logic.
+
+Known hole (for the clip-alignment step): a placed fragment can have
+``anchored_words == ()`` when the chosen span contains none of its matched
+words, so a consumer that aligns clips by anchors must handle that case.
 
 Region rule: a region is a chain of segments (audio order) whose matched
 script words increase: each segment's lowest matched word is >= the previous
@@ -29,6 +40,8 @@ STATUS_UNKNOWN = "unknown"
 # majority that sits well below every real recording and above a tie.
 DEFAULT_MIN_DOMINANCE = 0.6
 DEFAULT_SHORT_FRAGMENT_WORDS = 4
+# Scores closer than this are the same score (float noise must not split a tie).
+SCORE_TIE_TOLERANCE = 1e-9
 
 
 @dataclass(frozen=True)
@@ -115,6 +128,54 @@ def _unknown(recording_file: str, reason: str) -> RecordingEvidence:
     )
 
 
+def _merge_candidates(
+    segments: Sequence[SegmentEvidence],
+) -> tuple[CandidateSpan, ...]:
+    """Union of all candidates; a duplicate span keeps its highest score."""
+    best: dict[tuple[int, int], float] = {}
+    for segment in segments:
+        for c in segment.candidates:
+            key = (c.first_word, c.last_word)
+            best[key] = max(c.score, best.get(key, c.score))
+    return tuple(CandidateSpan(f, l, sc) for (f, l), sc in sorted(best.items()))
+
+
+def _top_scoring(pool: Sequence[CandidateSpan]) -> tuple[CandidateSpan, ...]:
+    top = max(c.score for c in pool)
+    return tuple(c for c in pool if top - c.score <= SCORE_TIE_TOLERANCE)
+
+
+def _fragment_evidence(
+    recording_file: str,
+    segments: Sequence[SegmentEvidence],
+    sentence_ranges: Sequence[tuple[int, int]],
+    candidates: Sequence[CandidateSpan],
+) -> RecordingEvidence:
+    whole = set(sentence_ranges)
+    whole_candidates = [c for c in candidates if (c.first_word, c.last_word) in whole]
+    is_whole = bool(whole_candidates)
+    top = _top_scoring(whole_candidates if is_whole else candidates)
+    kind = "whole-sentence" if is_whole else "partial"
+    if len(top) > 1:
+        return RecordingEvidence(
+            recording_file, STATUS_UNKNOWN, None, None, (), (), top,
+            f"fragment tied between {len(top)} equally good {kind} candidates",
+        )
+    chosen = top[0]
+    anchored = tuple(sorted({
+        w for s in segments for w in s.matched_words
+        if chosen.first_word <= w <= chosen.last_word
+    }))
+    reason = (
+        "fragment matches a whole sentence" if is_whole
+        else "fragment placed at its single best match (no whole sentence)"
+    )
+    return RecordingEvidence(
+        recording_file, STATUS_PLACED, chosen.first_word, chosen.last_word,
+        anchored, (), (), reason,
+    )
+
+
 def build_evidence(
     recording_file: str,
     segments: Sequence[SegmentEvidence],
@@ -123,6 +184,13 @@ def build_evidence(
     override=None,
 ) -> RecordingEvidence:
     """Decide a recording's placement evidence from its segments."""
+    unique_words = {w for s in segments for w in s.matched_words}
+    if 1 <= len(unique_words) <= settings.short_fragment_words:
+        candidates = _merge_candidates(segments)
+        if candidates:
+            return _fragment_evidence(
+                recording_file, segments, sentence_ranges, candidates
+            )
     best = _best_region(segments)
     if not best:
         return _unknown(recording_file, "no matched words")
