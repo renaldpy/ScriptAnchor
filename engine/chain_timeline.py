@@ -29,7 +29,7 @@ Rule implemented in this step (controller rulings, binding):
    with ``P.evidence.last_word < B.evidence.first_word`` (both not None): the
    one with the largest ``last_word`` (script-nearest); ties go to the latest
    file end (start + duration).  ``B.start = round(P.start + P.duration, 3)``
-   (butt-join; tightening is a later step).  A recording without
+   (butt-join by default; see 9).  A recording without
    ``first_word`` cannot join, and neither can one that nothing precedes: both
    are unknown with a reason.  References for later take alignment are all
    placed recordings in processing order, joined ones included.
@@ -42,6 +42,26 @@ Rule implemented in this step (controller rulings, binding):
    exactly 0.0.  A non-negative minimum is left alone.
 8. ``clips`` are sorted by (timeline_start, recording_file); ``breaks`` by
    (timeline_time, first_missing_word).
+9. Tightening (D28, optional, default off): ``tighten_pause`` p must be None
+   or >= 0 (else ValueError).  It applies to JOINS only; takes stay fixed by
+   shared-word alignment.  With predecessor P: ``tightened = round(P.start +
+   P.speech_end + p - B.speech_start, 3)`` and the join start is
+   ``min(butt_join_start, tightened)``: tightening only shortens the
+   speech-to-speech gap, never lengthens it.  Files may overlap in their
+   silent edges only.  If P has no spoken interval (``speech_end <=
+   speech_start``) the join stays a butt-join.
+10. Speech guard (D28, always on): after B's start is computed, every placed
+   recording O that shares NO usable master word with B is checked (related
+   recordings are exempt).  If the spoken intervals ``[start + speech_start,
+   start + speech_end]`` overlap by more than ``SPEECH_OVERLAP_TOLERANCE``,
+   B moves later to ``max(O.start + O.speech_end) - B.speech_start`` over the
+   conflicting O, rounded to 3 decimals; this repeats until no conflict (the
+   start strictly increases; at most placed + 1 iterations, else a warning).
+   One warning per moved recording: distance, recordings avoided, and whether
+   it was a take (shared-word alignment given up) or a join.  A recording
+   without a spoken interval neither moves nor blocks.
+11. A break's time is the joined recording's FINAL start (after tightening
+   and guard), then origin-shifted.  Later takes align against final starts.
 """
 from __future__ import annotations
 
@@ -55,6 +75,7 @@ from utils.models import AudioClipPlan
 
 UNKNOWN_REASON = "unknown"
 ROUND_DIGITS = 3
+SPEECH_OVERLAP_TOLERANCE = 0.001
 NOTHING_TO_FOLLOW_TEXT = "no placed recording ends before its first script word (nothing to follow)"
 NO_FIRST_WORD_TEXT = "no first script word, so it cannot join a placed recording"
 
@@ -181,11 +202,109 @@ def _breaks_for(
     return [(start, first_missing, last_missing)]
 
 
+def _spoken(item: ChainInput, start: float) -> Optional[tuple[float, float]]:
+    if item.speech_end <= item.speech_start:
+        return None
+    return (start + item.speech_start, start + item.speech_end)
+
+
+def _tightened_join_start(
+    pred: ChainInput, pred_start: float, item: ChainInput, pause: Optional[float]
+) -> float:
+    butt = round(pred_start + pred.duration, ROUND_DIGITS)
+    if pause is None or _spoken(pred, pred_start) is None:
+        return butt
+    tight = round(
+        pred_start + pred.speech_end + pause - item.speech_start, ROUND_DIGITS
+    )
+    return min(butt, tight)
+
+
+def _conflicts(
+    spoken: tuple[float, float],
+    times: dict[int, float],
+    others: Sequence[tuple[ChainInput, dict[int, float], float]],
+) -> list[tuple[str, float]]:
+    """(name, spoken end) of unrelated placed recordings overlapping speech."""
+    found: list[tuple[str, float]] = []
+    for other, other_times, other_start in others:
+        theirs = _spoken(other, other_start)
+        if theirs is None or times.keys() & other_times.keys():
+            continue
+        if min(spoken[1], theirs[1]) - max(spoken[0], theirs[0]) > SPEECH_OVERLAP_TOLERANCE:
+            found.append((other.evidence.recording_file, theirs[1]))
+    return found
+
+
+def _guard(
+    item: ChainInput,
+    times: dict[int, float],
+    start: float,
+    others: Sequence[tuple[ChainInput, dict[int, float], float]],
+) -> tuple[float, list[str], bool]:
+    """Move item later until no unrelated speech overlaps; (start, avoided, capped)."""
+    avoided: list[str] = []
+    for _ in range(len(others) + 1):
+        spoken = _spoken(item, start)
+        found = _conflicts(spoken, times, others) if spoken else []
+        if not found:
+            return start, avoided, False
+        moved = round(max(end for _, end in found) - item.speech_start, ROUND_DIGITS)
+        avoided += [n for n, _ in found if n not in avoided]
+        if moved <= start:
+            return start, avoided, False
+        start = moved
+    return start, avoided, True
+
+
+def _guard_warnings(
+    name: str, before: float, after: float, avoided: Sequence[str],
+    is_take: bool, capped: bool,
+) -> list[str]:
+    if not avoided:
+        return []
+    kind = ("take, its shared-word alignment was given up" if is_take
+            else "join")
+    text = (f"{name}: moved {after - before:.3f} s later to avoid speech of "
+            f"{', '.join(avoided)} ({kind})")
+    out = [text]
+    if capped:
+        out.append(f"{name}: speech guard stopped at its iteration cap")
+    return out
+
+
+def _initial_start(
+    item: ChainInput,
+    times: dict[int, float],
+    refs: Sequence[tuple[dict[int, float], float]],
+    placed_items: Sequence[ChainInput],
+    starts: dict[str, float],
+    pause: Optional[float],
+) -> tuple[float, bool, Optional[ChainInput], Optional[str]]:
+    """(start, is_take, join predecessor, unknown reason) before the guard."""
+    if not refs:
+        return 0.0, False, None, None
+    aligned = _align(times, refs)
+    if aligned is not None:
+        return aligned, True, None, None
+    if item.evidence.first_word is None:
+        return 0.0, False, None, NO_FIRST_WORD_TEXT
+    pred = _predecessor(item, placed_items, starts)
+    if pred is None:
+        return 0.0, False, None, NOTHING_TO_FOLLOW_TEXT
+    start = _tightened_join_start(pred, starts[pred.evidence.recording_file], item, pause)
+    return start, False, pred, None
+
+
 def build_chain_timeline(
     inputs: Sequence[ChainInput], settings: ChainSettings
 ) -> ChainResult:
+    pause = settings.tighten_pause
+    if pause is not None and pause < 0:
+        raise ValueError(f"tighten_pause must be None or >= 0, got {pause}")
     placed_items: list[ChainInput] = []
     refs: list[tuple[dict[int, float], float]] = []
+    others: list[tuple[ChainInput, dict[int, float], float]] = []
     starts: dict[str, float] = {}
     raw_breaks: list[tuple[float, int, int]] = []
     unknown: list[AudioClipPlan] = []
@@ -194,28 +313,22 @@ def build_chain_timeline(
         name = item.evidence.recording_file
         times = _usable_times(item)
         reason = _unknown_reason(item, times)
-        start = 0.0  # the root; later recordings are aligned or joined below
-        if reason is None and refs:
-            aligned = _align(times, refs)
-            if aligned is not None:
-                start = aligned
-            elif item.evidence.first_word is None:
-                reason = NO_FIRST_WORD_TEXT
-            else:
-                pred = _predecessor(item, placed_items, starts)
-                if pred is None:
-                    reason = NOTHING_TO_FOLLOW_TEXT
-                else:
-                    pred_end = starts[pred.evidence.recording_file] + pred.duration
-                    start = round(pred_end, ROUND_DIGITS)
-                    raw_breaks += _breaks_for(pred, item, start)
+        raw, is_take, pred = 0.0, False, None
+        if reason is None:
+            raw, is_take, pred, reason = _initial_start(
+                item, times, refs, placed_items, starts, pause)
         if reason is not None:
             unknown.append(_unknown_clip(item))
             warnings.append(f"{name}: unknown, {reason}")
             continue
+        start, avoided, capped = _guard(item, times, raw, others)
+        warnings += _guard_warnings(name, raw, start, avoided, is_take, capped)
+        if pred is not None:
+            raw_breaks += _breaks_for(pred, item, start)
         placed_items.append(item)
         starts[name] = start
         refs.append((times, start))
+        others.append((item, times, start))
     return _result(placed_items, starts, raw_breaks, unknown, warnings)
 
 

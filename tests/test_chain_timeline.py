@@ -30,7 +30,7 @@ def evidence(name, first, last, anchored, status="placed"):
 
 
 def rec(name, times, first=None, order=0.0, duration=10.0, status="placed",
-        anchored=None, extra=()):
+        anchored=None, extra=(), speech=None):
     words = sorted(times)
     anchors = tuple(Anchor(w, times[w], 1.0) for w in words) + tuple(extra)
     ev = evidence(
@@ -40,7 +40,8 @@ def rec(name, times, first=None, order=0.0, duration=10.0, status="placed",
         words if anchored is None else anchored,
         status,
     )
-    return ChainInput(ev, anchors, duration, 0.0, duration, order, name + ".txt")
+    s0, s1 = (0.0, duration) if speech is None else speech
+    return ChainInput(ev, anchors, duration, s0, s1, order, name + ".txt")
 
 
 def starts(result):
@@ -222,9 +223,10 @@ def test_alignment_uses_smallest_shared_word_not_first_anchor():
 
 
 def test_chain_of_takes_aligns_each_on_its_own_reference():
-    a = rec("a.wav", {10: 1.0}, order=0)
-    b = rec("b.wav", {10: 0.5, 20: 1.5}, order=1)  # start 0.5
-    c = rec("c.wav", {20: 0.25}, first=20, order=2)  # shares only with b
+    short = (0.0, 1.0)  # keep unrelated a and c from overlapping in speech
+    a = rec("a.wav", {10: 1.0}, order=0, speech=short)
+    b = rec("b.wav", {10: 0.5, 20: 1.5}, order=1, speech=short)  # start 0.5
+    c = rec("c.wav", {20: 0.25}, first=20, order=2, speech=short)  # only with b
     s = starts(build_chain_timeline([a, b, c], SETTINGS))
     assert s["a.wav"] == 0.0
     assert s["b.wav"] == pytest.approx(0.5, abs=1e-3)
@@ -272,9 +274,9 @@ def test_predecessor_is_recording_whose_range_ends_latest_before():
     # c (last word 15) is the root and has the latest file end (30); a (last
     # word 20) is the script-nearest with the earliest end (8).  b must follow
     # a: choosing by file end or by processing order would give 30.
-    c = rec("c.wav", {10: 1.0, 15: 1.5}, order=0, duration=30.0)
+    c = rec("c.wav", {10: 1.0, 15: 1.5}, order=0, duration=30.0, speech=(0.0, 5.0))
     a = rec("a.wav", {10: 1.0, 20: 2.0}, order=1, duration=8.0)
-    b = rec("b.wav", {40: 1.0}, order=2)
+    b = rec("b.wav", {40: 1.0}, order=2, speech=(0.0, 1.0))
     s = starts(build_chain_timeline([b, a, c], SETTINGS))
     assert s["c.wav"] == 0.0 and s["a.wav"] == 0.0
     assert s["b.wav"] == 8.0
@@ -290,8 +292,9 @@ def test_predecessor_tie_on_last_word_prefers_later_file_end():
 
 def test_predecessor_must_end_before_first_word():
     a = rec("a.wav", {10: 1.0}, order=0, duration=5.0)
-    x = rec("x.wav", {10: 1.0, 60: 2.0}, order=1, duration=50.0)  # ends after b
-    b = rec("b.wav", {40: 1.0}, order=2)
+    x = rec("x.wav", {10: 1.0, 60: 2.0}, order=1, duration=50.0,
+            speech=(0.0, 5.0))  # file ends after b
+    b = rec("b.wav", {40: 1.0}, order=2, speech=(0.0, 1.0))
     s = starts(build_chain_timeline([a, x, b], SETTINGS))
     assert s["b.wav"] == 5.0
 
@@ -368,4 +371,162 @@ def test_joins_are_deterministic_and_do_not_mutate_inputs():
     inputs = [rec("a.wav", {10: 1.0}), rec("b.wav", {30: 1.0}, order=1)]
     snapshot = list(inputs)
     assert build_chain_timeline(inputs, SETTINGS) == build_chain_timeline(inputs, SETTINGS)
+    assert inputs == snapshot
+
+
+# --- tightening and speech guard (D28 part 2) ------------------------------
+
+TIGHT = ChainSettings(tighten_pause=0.5)
+
+
+def _join_pair(p_speech=(1.0, 8.0), b_speech=(2.0, 9.0)):
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, speech=p_speech)
+    b = rec("b.wav", {30: 1.0}, order=1, speech=b_speech)
+    return [a, b]
+
+
+def test_default_does_not_overlap_files():
+    s = starts(build_chain_timeline(_join_pair(), SETTINGS))
+    assert s["b.wav"] == 10.0  # P.start + P.duration
+
+
+def test_tighten_overlaps_only_silent_edges():
+    s = starts(build_chain_timeline(_join_pair(), TIGHT))
+    assert s["b.wav"] == pytest.approx(6.5, abs=1e-3)
+    assert s["b.wav"] < 10.0  # the files overlap
+    # B's first spoken word starts 0.5 s after A's last spoken word.
+    assert s["b.wav"] + 2.0 == pytest.approx(s["a.wav"] + 8.0 + 0.5, abs=1e-3)
+    assert build_chain_timeline(_join_pair(), TIGHT).warnings == ()
+
+
+def test_tighten_pause_negative_is_rejected():
+    with pytest.raises(ValueError, match="tighten_pause"):
+        build_chain_timeline(_join_pair(), ChainSettings(tighten_pause=-0.1))
+
+
+def test_tighten_pause_none_equals_default_butt_join():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, duration=7.5)
+    b = rec("b.wav", {30: 1.0}, order=1)
+    assert build_chain_timeline([b, a], ChainSettings(tighten_pause=None)) ==         build_chain_timeline([b, a], SETTINGS)
+
+
+def test_tightening_never_lengthens_a_gap():
+    inputs = _join_pair(p_speech=(1.0, 9.8), b_speech=(0.0, 10.0))
+    # natural gap 0.2 s < 0.5 s: stays a butt-join
+    assert starts(build_chain_timeline(inputs, TIGHT))["b.wav"] == 10.0
+
+
+def test_tightening_does_not_touch_takes():
+    a = rec("a.wav", {10: 1.0, 11: 1.5}, order=0, speech=(0.5, 9.0))
+    b = rec("b.wav", {10: 0.4, 11: 0.9}, order=1, speech=(0.2, 9.0))
+    s = starts(build_chain_timeline([a, b], TIGHT))
+    assert s["b.wav"] == pytest.approx(0.6, abs=1e-3)
+
+
+def test_join_after_predecessor_without_speech_falls_back_to_butt_join():
+    inputs = _join_pair(p_speech=(4.0, 4.0))
+    assert starts(build_chain_timeline(inputs, TIGHT))["b.wav"] == 10.0
+
+
+def _scenario(c_speech=(0.0, 5.0), b_speech=(0.0, 10.0)):
+    """c (root, unrelated to b); a joins at 10; b is a take of a placed at 3.0."""
+    c = rec("c.wav", {10: 1.0}, order=0, speech=c_speech)
+    a = rec("a.wav", {20: 1.0, 21: 2.0}, order=1)
+    b = rec("b.wav", {20: 8.0, 21: 9.0}, order=2, speech=b_speech)
+    return [b, a, c]
+
+
+def test_unrelated_speech_never_overlaps_after_placement():
+    result = build_chain_timeline(_scenario(), SETTINGS)
+    s = starts(result)
+    assert s["b.wav"] == pytest.approx(5.0, abs=1e-3)  # c's speech ends at 5.0
+    assert len(result.warnings) == 1
+    assert "b.wav" in result.warnings[0] and "2.000" in result.warnings[0]
+    assert "c.wav" in result.warnings[0]
+
+
+def test_take_moved_by_guard_says_alignment_was_given_up():
+    warning = build_chain_timeline(_scenario(), SETTINGS).warnings[0]
+    assert "take" in warning and "alignment" in warning
+
+
+def test_takes_of_same_lines_are_exempt_from_speech_guard():
+    a = rec("a.wav", {10: 1.0, 11: 1.5}, order=0)
+    b = rec("b.wav", {10: 0.4, 11: 0.9}, order=1)
+    result = build_chain_timeline([a, b], SETTINGS)
+    assert starts(result)["b.wav"] == pytest.approx(0.6, abs=1e-3)
+    assert result.warnings == ()
+
+
+def test_guard_ignores_overlap_within_tolerance_but_not_beyond():
+    inside = build_chain_timeline(_scenario(c_speech=(0.0, 3.0005)), SETTINGS)
+    assert starts(inside)["b.wav"] == pytest.approx(3.0, abs=1e-3)
+    assert inside.warnings == ()
+    beyond = build_chain_timeline(_scenario(c_speech=(0.0, 3.002)), SETTINGS)
+    assert starts(beyond)["b.wav"] == pytest.approx(3.002, abs=1e-3)
+
+
+def test_recording_without_spoken_interval_neither_moves_nor_blocks():
+    # c has no speech: it blocks nobody, so b stays at 3.0
+    result = build_chain_timeline(_scenario(c_speech=(5.0, 5.0)), SETTINGS)
+    assert starts(result)["b.wav"] == pytest.approx(3.0, abs=1e-3)
+    assert result.warnings == ()
+    # b has no speech: it does not move
+    result = build_chain_timeline(_scenario(b_speech=(0.0, 0.0)), SETTINGS)
+    assert starts(result)["b.wav"] == pytest.approx(3.0, abs=1e-3)
+    assert result.warnings == ()
+
+
+def _iterating():
+    c = rec("c.wav", {10: 1.0}, order=0, speech=(0.0, 4.0))
+    d = rec("d.wav", {15: 1.0}, order=1, speech=(0.0, 6.0))  # joins at 10
+    e = rec("e.wav", {15: 0.0}, order=2, speech=(6.0, 9.0))  # take of d at 11
+    a = rec("a.wav", {30: 1.0, 31: 2.0}, order=3)  # joins after e at 21
+    b = rec("b.wav", {30: 9.0}, order=4, speech=(0.0, 3.0))  # take, raw 13
+    return [b, a, e, d, c]
+
+
+def test_guard_iterates_until_no_conflict():
+    result = build_chain_timeline(_iterating(), SETTINGS)
+    s = starts(result)
+    # raw 13 -> past d (16) -> now meets e (speech 17..20) -> 20
+    assert s["b.wav"] == pytest.approx(20.0, abs=1e-3)
+    assert len(result.warnings) == 1
+    assert "d.wav" in result.warnings[0] and "e.wav" in result.warnings[0]
+
+
+def _join_conflict():
+    a = rec("a.wav", {10: 1.0}, order=0)
+    z = rec("z.wav", {10: 1.0, 60: 2.0}, order=1, duration=30.0)  # take, ends after b
+    b = rec("b.wav", {50: 0.5, 51: 1.0}, order=2)  # joins at 10, speech clash with z
+    c = rec("c.wav", {51: 0.0}, first=51, order=3)  # aligned on b's word 51
+    return [c, b, z, a]
+
+
+def test_join_moved_by_guard_warns_and_break_uses_final_start():
+    result = build_chain_timeline(_join_conflict(), SETTINGS)
+    assert starts(result)["b.wav"] == pytest.approx(30.0, abs=1e-3)
+    warning = result.warnings[0]
+    assert "join" in warning and "20.000" in warning and "z.wav" in warning
+    assert result.breaks == (TimelineBreak(30.0, 11, 49),)
+
+
+def test_later_take_aligns_against_final_start_of_moved_recording():
+    s = starts(build_chain_timeline(_join_conflict(), SETTINGS))
+    # b's final start 30 + 1.0 - 0.0; the pre-guard start 10 would give 11
+    # (which the guard would then push to 30, not 31)
+    assert s["c.wav"] == pytest.approx(31.0, abs=1e-3)
+
+
+def test_break_time_is_the_tightened_start():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, speech=(1.0, 8.0))
+    b = rec("b.wav", {30: 1.0}, order=1, speech=(2.0, 9.0))
+    result = build_chain_timeline([a, b], TIGHT)
+    assert result.breaks == (TimelineBreak(6.5, 21, 29),)
+
+
+def test_tightened_guard_is_deterministic_and_does_not_mutate():
+    inputs = _iterating()
+    snapshot = list(inputs)
+    assert build_chain_timeline(inputs, TIGHT) == build_chain_timeline(inputs, TIGHT)
     assert inputs == snapshot
