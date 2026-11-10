@@ -7,6 +7,7 @@ from engine.chain_timeline import (
     ChainInput,
     ChainResult,
     ChainSettings,
+    TimelineBreak,
     build_chain_timeline,
 )
 from engine.recording_evidence import RecordingEvidence
@@ -133,13 +134,14 @@ def test_zero_duration_is_unknown():
     assert len(result.unknown_clips) == 1 and len(result.warnings) == 1
 
 
-def test_recording_sharing_no_word_is_unknown_with_join_pending_reason():
-    a = rec("a.wav", {10: 1.0})
-    b = rec("b.wav", {50: 1.0})
+def test_recording_with_nothing_ending_before_it_is_unknown():
+    a = rec("a.wav", {10: 1.0, 20: 2.0})
+    b = rec("b.wav", {15: 1.0})  # shares no word; a ends at 20, after 15
     result = build_chain_timeline([a, b], SETTINGS)
     assert starts(result) == {"a.wav": 0.0}
     assert [c.recording_file for c in result.unknown_clips] == ["b.wav"]
-    assert "join" in result.warnings[0] and "b.wav" in result.warnings[0]
+    assert "nothing to follow" in result.warnings[0] and "b.wav" in result.warnings[0]
+    assert result.breaks == ()
 
 
 def test_processing_order_first_word_decides_root():
@@ -254,3 +256,116 @@ def test_reference_is_earliest_processed_not_most_shared_words():
     # Most shared words (b), smallest shared word 20: 0.5 + 1.0 - 0.4 = 1.1.
     s = starts(build_chain_timeline([a, b, c], SETTINGS))
     assert s["c.wav"] == pytest.approx(1.5, abs=1e-3)
+
+
+# --- joins and breaks (D12, D13) -------------------------------------------
+
+
+def test_join_starts_at_predecessor_file_end():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, duration=7.5)
+    b = rec("b.wav", {30: 1.0}, order=1)
+    s = starts(build_chain_timeline([b, a], SETTINGS))
+    assert s == {"a.wav": 0.0, "b.wav": 7.5}
+
+
+def test_predecessor_is_recording_whose_range_ends_latest_before():
+    # c (last word 15) is the root and has the latest file end (30); a (last
+    # word 20) is the script-nearest with the earliest end (8).  b must follow
+    # a: choosing by file end or by processing order would give 30.
+    c = rec("c.wav", {10: 1.0, 15: 1.5}, order=0, duration=30.0)
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, order=1, duration=8.0)
+    b = rec("b.wav", {40: 1.0}, order=2)
+    s = starts(build_chain_timeline([b, a, c], SETTINGS))
+    assert s["c.wav"] == 0.0 and s["a.wav"] == 0.0
+    assert s["b.wav"] == 8.0
+
+
+def test_predecessor_tie_on_last_word_prefers_later_file_end():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, order=0, duration=8.0)
+    c = rec("c.wav", {10: 1.0, 20: 2.0}, order=1, duration=30.0)
+    b = rec("b.wav", {40: 1.0}, order=2)
+    s = starts(build_chain_timeline([b, c, a], SETTINGS))
+    assert s["b.wav"] == 30.0
+
+
+def test_predecessor_must_end_before_first_word():
+    a = rec("a.wav", {10: 1.0}, order=0, duration=5.0)
+    x = rec("x.wav", {10: 1.0, 60: 2.0}, order=1, duration=50.0)  # ends after b
+    b = rec("b.wav", {40: 1.0}, order=2)
+    s = starts(build_chain_timeline([a, x, b], SETTINGS))
+    assert s["b.wav"] == 5.0
+
+
+def test_skipped_master_words_emit_break_with_range():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, duration=7.5)
+    b = rec("b.wav", {25: 1.0, 26: 1.5}, order=1)
+    result = build_chain_timeline([a, b], SETTINGS)
+    assert result.breaks == (TimelineBreak(7.5, 21, 24),)
+
+
+def test_skipped_words_add_no_timeline_time():
+    a = rec("a.wav", {10: 1.0}, duration=7.5)
+    b = rec("b.wav", {1224: 1.0}, order=1)
+    result = build_chain_timeline([a, b], SETTINGS)
+    assert starts(result)["b.wav"] == 7.5
+    assert result.breaks == (TimelineBreak(7.5, 11, 1223),)
+
+
+def test_adjacent_words_emit_no_break():
+    a = rec("a.wav", {19: 1.0, 20: 2.0})
+    b = rec("b.wav", {21: 1.0}, order=1)
+    result = build_chain_timeline([a, b], SETTINGS)
+    assert starts(result)["b.wav"] == 10.0
+    assert result.breaks == ()
+
+
+def test_take_emits_no_break():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, order=0)
+    b = rec("b.wav", {20: 0.5, 30: 1.0}, first=20, order=1)  # skips words 21..
+    assert build_chain_timeline([a, b], SETTINGS).breaks == ()
+
+
+def test_breaks_shift_with_the_origin_shift():
+    a = rec("a.wav", {10: 0.1}, order=0)
+    b = rec("b.wav", {10: 0.7}, order=1, duration=12.0)  # raw start -0.6, end 11.4
+    c = rec("c.wav", {50: 1.0}, order=2)  # joins after b (tie on 10, later end)
+    result = build_chain_timeline([a, b, c], SETTINGS)
+    s = starts(result)
+    assert s["b.wav"] == 0.0 and s["c.wav"] == 12.0
+    assert result.breaks == (TimelineBreak(12.0, 11, 49),)
+
+
+def test_chain_of_three_joins_with_sorted_breaks():
+    a = rec("a.wav", {10: 1.0}, duration=5.0)
+    b = rec("b.wav", {20: 1.0}, order=1, duration=6.0)
+    c = rec("c.wav", {30: 1.0}, order=2, duration=7.0)
+    result = build_chain_timeline([c, b, a], SETTINGS)
+    assert starts(result) == {"a.wav": 0.0, "b.wav": 5.0, "c.wav": 11.0}
+    assert result.breaks == (TimelineBreak(5.0, 11, 19), TimelineBreak(11.0, 21, 29))
+
+
+def test_take_can_align_against_a_recording_placed_by_a_join():
+    a = rec("a.wav", {10: 1.0}, duration=5.0)
+    b = rec("b.wav", {20: 1.0, 21: 1.5}, order=1, duration=6.0)  # joined at 5.0
+    c = rec("c.wav", {21: 0.25}, first=21, order=2)  # shares 21 with b only
+    s = starts(build_chain_timeline([a, b, c], SETTINGS))
+    assert s["b.wav"] == 5.0
+    assert s["c.wav"] == pytest.approx(6.25, abs=1e-3)
+
+
+def test_recording_without_first_word_cannot_join():
+    a = rec("a.wav", {10: 1.0})
+    odd = ChainInput(evidence("n.wav", None, None, (50,)),
+                     (Anchor(50, 0.5, 1.0),), 10.0, 0.0, 10.0, 0.0, "")
+    result = build_chain_timeline([a, odd], SETTINGS)
+    assert starts(result) == {"a.wav": 0.0}
+    assert [c.recording_file for c in result.unknown_clips] == ["n.wav"]
+    assert "n.wav" in result.warnings[0]
+    assert result.breaks == ()
+
+
+def test_joins_are_deterministic_and_do_not_mutate_inputs():
+    inputs = [rec("a.wav", {10: 1.0}), rec("b.wav", {30: 1.0}, order=1)]
+    snapshot = list(inputs)
+    assert build_chain_timeline(inputs, SETTINGS) == build_chain_timeline(inputs, SETTINGS)
+    assert inputs == snapshot
