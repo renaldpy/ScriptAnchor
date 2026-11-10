@@ -65,9 +65,10 @@ from utils.models import (
 DURATION_TOLERANCE = 0.001
 
 # After frame conversion, source and timeline frame durations should
-# normally match exactly. A difference of exactly this many frames is
-# recorded as a WARNING (rounding noise); anything more is a hard
-# error (Step 9.20).
+# normally match exactly. A difference of up to this many frames is
+# rounding noise and is absorbed (the source end is snapped to the
+# timeline duration -- see build_export_clip()); anything more is a
+# hard error (Step 9.20).
 FRAME_DURATION_WARNING_THRESHOLD = 1
 
 
@@ -182,9 +183,15 @@ def build_export_clip(
             f"tolerance. Never compensated by changing playback speed."
         )
 
-    # frame_diff == FRAME_DURATION_WARNING_THRESHOLD is allowed here
-    # (rounding noise) -- callers that want to surface it as an
-    # explicit warning use _frame_duration_diff() on the result.
+    # A 1-frame diff is independent-rounding noise, but it must not
+    # survive into the export: OTIO places each clip by its SOURCE
+    # duration while the track's gaps are computed from TIMELINE
+    # frames, so every mismatched clip shifted everything after it on
+    # its track (measured: up to 4 frames of accumulated drift, which
+    # pulled 45/74 alternates off their primary's start). The timeline
+    # range is what Steps 7/8 decided, so it wins; the source end moves
+    # by at most this one frame.
+    source_end_frame = source_start_frame + timeline_frame_duration
 
     return ExportClip(
         recording_file=clip.recording_file,
@@ -199,17 +206,10 @@ def build_export_clip(
         timeline_end_seconds=clip.timeline_end,
         segment_ids=list(clip.segment_ids),
         reason=clip.reason,
+        master_first_word=clip.master_first_word,
+        master_last_word=clip.master_last_word,
+        transcript_file=clip.transcript_file,
     )
-
-
-def _frame_duration_diff(export_clip: ExportClip) -> int:
-    source_frame_duration = (
-        export_clip.source_end_frame - export_clip.source_start_frame
-    )
-    timeline_frame_duration = (
-        export_clip.timeline_end_frame - export_clip.timeline_start_frame
-    )
-    return abs(source_frame_duration - timeline_frame_duration)
 
 
 def build_export_clip_result(
@@ -230,18 +230,6 @@ def build_export_clip_result(
         export_clip = None
         errors = [str(error)]
 
-    warnings: list[str] = []
-
-    if export_clip is not None:
-        diff = _frame_duration_diff(export_clip)
-        if diff == FRAME_DURATION_WARNING_THRESHOLD:
-            warnings.append(
-                f"{clip.recording_file}: source/timeline frame "
-                f"duration differ by {diff} frame (within the "
-                f"{FRAME_DURATION_WARNING_THRESHOLD}-frame rounding "
-                f"tolerance, not treated as an error)."
-            )
-
     return ExportClipResult(
         recording_file=clip.recording_file,
         track_index=track_index,
@@ -249,7 +237,7 @@ def build_export_clip_result(
         timeline_end_seconds=clip.timeline_end,
         clip=export_clip,
         errors=errors,
-        warnings=warnings,
+        warnings=[],
     )
 
 

@@ -609,6 +609,10 @@ class RecordingPlacement:
     # Whether placement passed the consistency check
     reliable: bool
 
+    # Median distance (seconds) of this take's matched words from their
+    # script times at this placement. 0 = every word on time.
+    median_word_drift: float
+
 
 
 # ==========================================================
@@ -809,17 +813,13 @@ class TimelineSelection:
     code has to reconstruct by diffing selections against the master
     extent.
 
-    `reason` is intended for debugging/inspection, e.g.:
-        single_available   -- only one candidate existed
-        highest_local_score -- multiple candidates, best one picked
-        preferred_continuity -- kept the previous source; the
-                                 alternative wasn't enough better
-        verified_preferred  -- decided purely by verified/unverified
-                                 mismatch between the top candidate
-                                 and the previous source
-        fallback_unverified -- no candidate in this region was
-                                 verified at all
-        missing_coverage    -- no candidate existed (a real gap)
+    Each non-gap selection is one WHOLE recording (see
+    engine/editorial_timeline.py). `reason` is one of:
+        single_available -- no other recording overlaps it
+        primary          -- won its overlap against >=1 competitor
+        alternate        -- lost to an overlapping primary; kept, and
+                            placed on a separate track in Step 8
+        missing_coverage -- no recording covers this span (a real gap)
     """
 
     start: float
@@ -855,10 +855,9 @@ class EditorialTimeline:
 #   AUDIO CLIP PLANNING (Phase 1 Step 7)
 # ==========================================================
 #
-# Translates each non-gap TimelineSelection into an exact source-media
-# range: [source_start, source_end] inside recording_file that
-# corresponds to [timeline_start, timeline_end] on the master
-# timeline, derived by subtracting that recording's placement offset.
+# Translates each non-gap TimelineSelection into one WHOLE-recording
+# clip: source range is always [0, recording duration], placed at a
+# single real-seconds timeline offset (see engine/audio_clip_planner.py).
 # Still pure timeline geometry -- no audio is opened, cut, or
 # stretched, and no track/export decision is made here.
 
@@ -893,6 +892,12 @@ class AudioClipPlan:
 
     confidence: float | None
     reason: str
+
+    # Informational only, never cut boundaries: the master-script word
+    # range this recording covers, and its full combined transcript.
+    master_first_word: int | None
+    master_last_word: int | None
+    transcript_file: str
 
 
 @dataclass(slots=True)
@@ -1049,6 +1054,11 @@ class ExportClip:
     segment_ids: list[int]
 
     reason: str
+
+    # Copied through from AudioClipPlan (informational only).
+    master_first_word: int | None
+    master_last_word: int | None
+    transcript_file: str
 
 
 @dataclass(slots=True)

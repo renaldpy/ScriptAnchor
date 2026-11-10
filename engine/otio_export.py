@@ -123,10 +123,29 @@ def _build_otio_clip(clip: ExportClip, fps: float) -> otio.schema.Clip:
         ),
     )
 
+    media_reference = path_to_media_reference(clip.recording_file)
+    # Every clip is the whole file, [0, end], so the end frame is the
+    # file's full length. Editors (Premiere's xmeml import in particular)
+    # need the media's available range to be set.
+    media_reference.available_range = otio.opentime.TimeRange(
+        start_time=otio.opentime.RationalTime(0, rate=fps),
+        duration=otio.opentime.RationalTime(clip.source_end_frame, rate=fps),
+    )
+
     return otio.schema.Clip(
         name=_clip_name(clip),
-        media_reference=path_to_media_reference(clip.recording_file),
+        media_reference=media_reference,
         source_range=source_range,
+        # Informational only (not cut boundaries) -- visible in Resolve's
+        # clip metadata and in any OTIO inspector.
+        metadata={
+            "whisperx_alignment": {
+                "master_first_word": clip.master_first_word,
+                "master_last_word": clip.master_last_word,
+                "transcript_file": clip.transcript_file,
+                "role": clip.reason,
+            }
+        },
     )
 
 
@@ -301,3 +320,14 @@ def write_otio(otio_timeline: otio.schema.Timeline, path: str) -> None:
 
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     otio.adapters.write_to_file(otio_timeline, str(path))
+
+XMEML_ADAPTER = "fcp_xml"
+
+
+def write_xmeml(otio_timeline: otio.schema.Timeline, path: str) -> None:
+    """
+    Serialize the same OTIO Timeline as Final Cut 7 XML (xmeml), the
+    format Premiere Pro imports. Needs the otio-fcp-adapter package.
+    """
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    otio.adapters.write_to_file(otio_timeline, str(path), adapter_name=XMEML_ADAPTER)

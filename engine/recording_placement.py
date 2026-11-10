@@ -1,155 +1,57 @@
 """
 engine/recording_placement.py
 
-determine one global timeline placement
-for an entire physical recording, using WORD-LEVEL timing anchors
-derived from existing alignment traceback
+Phase 1: place one WHOLE recording on the timeline, from word-level
+timing anchors taken out of the existing alignment traceback.
 
-never cutting the recording into its Whisper segments and placing those independently,
-and never using a segment's *start* time as a stand-in for where its
-matched word actually occurs.
+Each anchor pairs a matched master-script word with the time that
+word is spoken inside the recording. Converted to seconds with the one
+global speaking rate (see engine/speaking_rate.py), each anchor implies
+where the recording's file must start on the timeline. The estimate is
+the weighted mean of those implied starts after outlier rejection.
 
-    A matched word provides timing evidence; a matched segment
-    provides alignment evidence; neither a WhisperX segment boundary
-    nor RecordingAlignment.first_word should be treated as the
-    physical timestamp of the matched content.
+A matched word is timing evidence. A WhisperX segment's start time is
+never used as the recording's start.
 
-    NOTE ON A REVERTED EXPERIMENT: a prior version of
-    build_recording_placement() replaced the real anchor-weighted
-    offset below with `final_offset = float(recording_alignment.first_word)`
-    -- i.e. "master word index N" treated directly as "timeline second
-    N", with `reliable` hardcoded to True regardless of evidence. That
-    was a fake-timing shortcut of exactly the kind this whole module
-    exists to refuse (see engine/master_timing.py's docstring): a
-    recording placed this way has NO relationship to when its content
-    actually occurs in real audio time, only to which master word it
-    starts near, under a uniform "1 word = 1 second" assumption no
-    real narration follows. It very likely got introduced because
-    MasterTimeline.time_for_word() was returning None almost
-    everywhere (a canonical_mapping bug in
-    utils/canonical_pipeline.py's contraction handling was silently
-    corrupting master-word timing from partway through the narration
-    onward), which made `anchors` empty for most/every recording and
-    tripped the ORIGINAL "return None -- nothing to place" path below
-    for all of them. That's a real upstream bug to fix at its source,
-    not a reason to bypass word-level evidence here. Once the
-    canonicalization bug is fixed, real anchors should become
-    available again and this module should need no shortcut.
-
-
-build_recording_placement()
-now takes the raw Recording + SegmentAlignment + Alignment +
-SegmentMetadata dicts directly, rather than a pre-built
-RecordingAlignmentView
-
-this step now performs its own three-way join
-by segment_id (Recording <-> SegmentMetadata <-> Alignment/
-SegmentAlignment), per the spec's explicit instruction not to assume
-list position is the join key. RecordingAlignmentView 
-
-============================================================
-DECISION TO CHANGE / FLAG: canonical_mapping -> RecordingWord is not
-a guaranteed-safe direct index join
-============================================================
-This assumes:
-
-    raw_index = segment_metadata.canonical_mapping[traceback_step.segment_index]
-    recording_word = recording_segment.words[raw_index]
-
-This assumes SegmentMetadata.words and RecordingSegment.words are the
-SAME list, positionally. They are not, 
-
-structurally: SegmentMetadata.words
-is built by tokenizing segment["text"] through the canonicalization
-pipeline (text-derived), while RecordingSegment.words is WhisperX's own
-raw word-timestamp array (see engine/recording_loader.py) -- and
-recording_loader.py used to additionally DROP any word missing a
-start/end timestamp (a real, documented WhisperX quirk), which shifted
-every later index in RecordingSegment.words relative to whatever
-canonical_mapping assumes it's indexing into. A silent index
-misalignment here wouldn't crash -- it would produce a wrong but
-plausible-looking timestamp, which is worse than the segment-start
-imprecision this correction exists to fix.
-
-FIXED (see recording_loader.py): dropped words are now kept as
-untimed placeholders (start=None, end=None) at their original index
-instead of being removed, so RecordingSegment.words stays positionally
-aligned with what canonical_mapping assumes. This module's job in
-that fix is the other half: _collect_word_level_anchors() now
-explicitly skips any RecordingWord with start/end None, since a word
-with no timestamp obviously can't serve as timing evidence -- same
-"skip and count, never fabricate" philosophy as everything else here.
-
-Mitigation implemented: before trusting a mapped RecordingWord as an
-anchor, `_words_plausibly_match()` does a loose content check between
-the traceback's own `segment_word` string (what the alignment actually
-matched) and the mapped RecordingWord.word. If they don't plausibly
-match, that specific anchor is skipped (counted, not silently dropped)
-rather than trusted. This is a sanity gate, not a second alignment
-system -- no search, no edit distance, just "is this obviously the
-same word." If this rejects anchors more than rarely in practice, that
-is itself useful diagnostic signal that SegmentMetadata.words and
-RecordingSegment.words have drifted apart for that segment, worth
-investigating directly rather than just trusting the mitigation
-forever.
+This module does no I/O and makes no track decisions.
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 import re
-import statistics as _statistics
+import statistics
 
 from utils.models import (
-    Recording,
-    RecordingWord,
-    SegmentAlignment,
-    SegmentMetadata,
     Alignment,
+    Recording,
     RecordingAlignment,
     RecordingPlacement,
+    SegmentAlignment,
+    SegmentMetadata,
 )
-
-from engine.master_timing import MasterTimeline
 from engine.recording_alignment_builder import is_usable_segment_alignment
 
 
 OUTLIER_MAD_THRESHOLD = 3.0
 RELIABLE_INLIER_FRACTION = 0.5
-
-
-class Anchor:
-    """One piece of placement evidence: a single matched WORD's
-    implied global offset (not a whole segment's, per the correction
-    above)."""
-
-    __slots__ = (
-        "segment_id",
-        "recording_word_index",
-        "recording_time",
-        "master_word",
-        "master_time",
-        "implied_offset",
-        "weight",
-    )
-
-    def __init__(self, segment_id, recording_word_index, recording_time,
-                 master_word, master_time, weight):
-        self.segment_id = segment_id
-        self.recording_word_index = recording_word_index
-        self.recording_time = recording_time
-        self.master_word = master_word
-        self.master_time = master_time
-        self.implied_offset = master_time - recording_time
-        self.weight = weight
+# Opening words that set the timeline start. Measured: three is enough to
+# reject one misheard word, and it keeps the take's first words on their
+# script times (median spread 0.04s across takes, vs 0.77s for the mean).
+OPENING_ANCHOR_COUNT = 3
 
 
 def _normalize_for_comparison(word: str) -> str:
-    """Loose normalization for the anchor safety check only -- strip
-    surrounding punctuation, lowercase. Not a canonicalization
-    reimplementation; just enough to tell 'Microsoft,' and 'microsoft'
-    apart from a genuinely different word."""
+    """Loose normalization for the anchor safety check only: strip
+    surrounding punctuation and lowercase. Not canonicalization."""
     return re.sub(r"^\W+|\W+$", "", str(word).lower())
 
 
-def _words_plausibly_match(canonical_word, recording_word: str) -> bool:
+def words_plausibly_match(canonical_word: str, recording_word: str) -> bool:
+    """
+    Sanity gate between the word the traceback matched and the word
+    WhisperX heard at that position. Rejects an anchor that obviously
+    points at a different word. This is not a second alignment.
+    """
     a = _normalize_for_comparison(canonical_word)
     b = _normalize_for_comparison(recording_word)
     if not a or not b:
@@ -157,25 +59,159 @@ def _words_plausibly_match(canonical_word, recording_word: str) -> bool:
     return a == b or a in b or b in a
 
 
-def _collect_word_level_anchors(
+@dataclass(frozen=True)
+class Anchor:
+    """
+    One matched word: which master word it is, when it is spoken in the
+    recording, and how much to trust the segment alignment it came from.
+    """
+
+    master_word: int
+    recording_time: float
+    weight: float
+
+
+@dataclass(frozen=True)
+class PlacementEstimate:
+    offset: float
+    reliable: bool
+    anchor_count: int
+
+
+def _inlier_indices(offsets: Sequence[float]) -> list[int]:
+    """
+    Median-absolute-deviation rejection. Fewer than three anchors can't
+    be checked for consistency, so every one is kept.
+    """
+    if len(offsets) < 3:
+        return list(range(len(offsets)))
+
+    median = statistics.median(offsets)
+    deviations = [abs(offset - median) for offset in offsets]
+    mad = statistics.median(deviations)
+
+    if mad == 0:
+        kept = [i for i, d in enumerate(deviations) if d == 0]
+    else:
+        kept = [
+            i for i, d in enumerate(deviations)
+            if d <= OUTLIER_MAD_THRESHOLD * mad
+        ]
+
+    return kept if kept else list(range(len(offsets)))
+
+
+def _implied_start(anchor: Anchor, seconds_per_word: float) -> float:
+    """Where the recording's file must start for this word to land at its
+    master-script time."""
+    return anchor.master_word * seconds_per_word - anchor.recording_time
+
+
+def estimate_placement(
+    anchors: Sequence[Anchor],
+    seconds_per_word: float,
+) -> PlacementEstimate | None:
+    """
+    Where the recording's file starts on the timeline, or None if there
+    is no evidence at all.
+
+    The start comes from the OPENING anchors (the first OPENING_ANCHOR_COUNT
+    matched words, in script order), as the median of their implied starts.
+    That makes the take's first spoken words land at their script time, so
+    takes that open on the same words start together on the timeline.
+    Words later in the take are not used for the offset; see
+    word_drift_seconds() for how far they land from it.
+
+    Reliability is the inlier fraction across ALL anchors (median-absolute-
+    deviation rule). The placement is reliable when at least
+    RELIABLE_INLIER_FRACTION of anchors agree.
+    """
+    if not anchors:
+        return None
+
+    implied_starts = [_implied_start(anchor, seconds_per_word) for anchor in anchors]
+    kept = _inlier_indices(implied_starts)
+
+    opening = sorted(
+        range(len(anchors)),
+        key=lambda i: (anchors[i].master_word, anchors[i].recording_time),
+    )[:OPENING_ANCHOR_COUNT]
+    offset = statistics.median(implied_starts[i] for i in opening)
+
+    return PlacementEstimate(
+        offset=round(offset, 3),
+        reliable=len(kept) / len(anchors) >= RELIABLE_INLIER_FRACTION,
+        anchor_count=len(kept),
+    )
+
+
+def word_drift_seconds(
+    anchors: Sequence[Anchor],
+    seconds_per_word: float,
+    offset: float,
+) -> float:
+    """
+    Median distance, in seconds, between each matched word's script time
+    and where it actually falls on the timeline with this offset. Zero means
+    every word lands on its script time. Large values mean the take's pace
+    differs from the global speaking rate, so later words drift.
+    """
+    distances = [
+        abs(_implied_start(anchor, seconds_per_word) - offset)
+        for anchor in anchors
+    ]
+    return round(statistics.median(distances), 3) if distances else 0.0
+
+
+def build_recording_placement(
+    recording: Recording,
+    recording_alignment: RecordingAlignment | None,
+    anchors: Sequence[Anchor],
+    seconds_per_word: float,
+) -> RecordingPlacement | None:
+    """
+    The whole-recording placement, or None when the recording has no
+    coarse alignment or no usable anchors. None means "cannot be placed
+    yet" and is information for the caller, never a guessed position.
+    """
+    if recording_alignment is None:
+        return None
+
+    estimate = estimate_placement(anchors, seconds_per_word)
+    if estimate is None:
+        return None
+
+    return RecordingPlacement(
+        recording_file=recording.recording_file,
+        master_first_word=recording_alignment.first_word,
+        master_last_word=recording_alignment.last_word,
+        timeline_start=estimate.offset,
+        timeline_end=round(estimate.offset + recording.duration, 3),
+        confidence=recording_alignment.confidence,
+        coverage=recording_alignment.coverage,
+        matched_segments=recording_alignment.matched_segments,
+        anchor_count=estimate.anchor_count,
+        reliable=estimate.reliable,
+        median_word_drift=word_drift_seconds(anchors, seconds_per_word, estimate.offset),
+    )
+
+
+def collect_anchors(
     recording: Recording,
     segment_alignments: dict[int, SegmentAlignment],
     alignments: dict[int, Alignment],
     segment_metadata: dict[int, SegmentMetadata],
-    timeline: MasterTimeline,
 ) -> tuple[list[Anchor], int]:
     """
     One anchor per usable MATCH/SUBSTITUTE traceback step across every
-    usable segment in this recording, in audio order.
-
-    Returns (anchors, skipped_misaligned_count) -- the second value is
-    purely diagnostic (see module docstring's mitigation note).
+    usable segment, in audio order. Returns (anchors, skipped), where
+    skipped counts words rejected by the content check or missing
+    timing. The count is diagnostic only.
     """
-
     anchors: list[Anchor] = []
-    skipped_misaligned = 0
+    skipped = 0
 
-    for recording_segment in recording.segments:  # audio order
+    for recording_segment in recording.segments:
         segment_id = recording_segment.id
 
         segment_alignment = segment_alignments.get(segment_id)
@@ -183,11 +219,8 @@ def _collect_word_level_anchors(
             continue
 
         alignment = alignments.get(segment_id)
-        if alignment is None:
-            continue
-
         meta = segment_metadata.get(segment_id)
-        if meta is None:
+        if alignment is None or meta is None:
             continue
 
         for step in alignment.traceback:
@@ -203,154 +236,20 @@ def _collect_word_level_anchors(
                 continue
 
             recording_word = recording_segment.words[raw_index]
-
-            # recording_loader.py keeps untimed words as placeholders
-            # (start=None, end=None) instead of dropping them, so
-            # indices stay stable -- but that means we must explicitly
-            # reject them here rather than assume every entry in
-            # recording_segment.words has real timing. A word with no
-            # timestamp is exactly the "no evidence" case this whole
-            # module is built to skip, not fabricate.
             if recording_word.start is None or recording_word.end is None:
-                skipped_misaligned += 1
+                skipped += 1
                 continue
 
-            if not _words_plausibly_match(step.segment_word, recording_word.word):
-                skipped_misaligned += 1
-                continue
-
-            master_time = timeline.time_for_word(step.master_index)
-            if master_time is None:
+            if not words_plausibly_match(step.segment_word, recording_word.word):
+                skipped += 1
                 continue
 
             anchors.append(
                 Anchor(
-                    segment_id=segment_id,
-                    recording_word_index=raw_index,
-                    recording_time=recording_word.start,
                     master_word=step.master_index,
-                    master_time=master_time,
+                    recording_time=recording_word.start,
                     weight=segment_alignment.confidence,
                 )
             )
 
-    return anchors, skipped_misaligned
-
-
-def _reject_outliers(anchors: list[Anchor]) -> list[Anchor]:
-    """
-    median-absolute-deviation based rejection,
-    kept deliberately simple.
-    """
-
-    if len(anchors) < 3:
-        return list(anchors)
-
-    offsets = [a.implied_offset for a in anchors]
-    median = _statistics.median(offsets)
-    deviations = [abs(o - median) for o in offsets]
-    mad = _statistics.median(deviations)
-
-    if mad == 0:
-        inliers = [a for a, d in zip(anchors, deviations) if d == 0]
-    else:
-        inliers = [
-            a for a, d in zip(anchors, deviations)
-            if d <= OUTLIER_MAD_THRESHOLD * mad
-        ]
-
-    return inliers if inliers else list(anchors)
-
-
-def build_recording_placement(
-    recording: Recording,
-    recording_alignment: RecordingAlignment | None,
-    segment_alignments: dict[int, SegmentAlignment],
-    alignments: dict[int, Alignment],
-    segment_metadata: dict[int, SegmentMetadata],
-    timeline: MasterTimeline,
-) -> RecordingPlacement | None:
-    """
-    Determine one global timeline placement for a recording, from
-    word-level timing anchors.
-
-    `recording_alignment` is Step 2's coarse summary (engine/
-    recording_alignment_builder.py) -- reused directly for
-    master_first_word/master_last_word/confidence/coverage/
-    matched_segments on the output, not recomputed here.
-
-    Returns None if there's no usable RecordingAlignment, or if no
-    word-level anchor has known master timing (Option B narration
-    coverage gap) -- both real "nothing to place" cases, not errors.
-    A recording legitimately returning None here means it cannot be
-    placed on the timeline YET -- that's real information for the
-    caller (see build_all_recording_timeline_layouts(), which skips
-    it), not something to paper over with a guessed position.
-    """
-
-    if recording_alignment is None:
-        return None
-
-    anchors, _skipped = _collect_word_level_anchors(
-        recording, segment_alignments, alignments, segment_metadata, timeline,
-    )
-    if not anchors:
-        return None
-
-    inliers = _reject_outliers(anchors)
-
-    total_weight = sum(a.weight for a in inliers)
-    if total_weight > 0:
-        final_offset = sum(a.implied_offset * a.weight for a in inliers) / total_weight
-    else:
-        final_offset = _statistics.mean(a.implied_offset for a in inliers)
-
-    reliable = (len(inliers) / len(anchors)) >= RELIABLE_INLIER_FRACTION
-
-    recording_duration = recording.duration
-
-    return RecordingPlacement(
-        recording_file=recording.recording_file,
-        master_first_word=recording_alignment.first_word,
-        master_last_word=recording_alignment.last_word,
-        timeline_start=round(final_offset, 3),
-        timeline_end=round(final_offset + recording_duration, 3),
-        confidence=recording_alignment.confidence,
-        coverage=recording_alignment.coverage,
-        matched_segments=recording_alignment.matched_segments,
-        anchor_count=len(inliers),
-        reliable=reliable,
-    )
-
-
-def build_recording_placement_with_diagnostics(
-    recording: Recording,
-    recording_alignment: RecordingAlignment | None,
-    segment_alignments: dict[int, SegmentAlignment],
-    alignments: dict[int, Alignment],
-    segment_metadata: dict[int, SegmentMetadata],
-    timeline: MasterTimeline,
-):
-    """
-    Same as build_recording_placement(), but also returns the full
-    anchor list (before/after outlier rejection) and the count of
-    anchors skipped by the word-match safety check, for the debug CLI.
-
-    Returns (placement | None, all_anchors, inlier_anchors, skipped_misaligned_count).
-    """
-
-    if recording_alignment is None:
-        return None, [], [], 0
-
-    anchors, skipped_misaligned = _collect_word_level_anchors(
-        recording, segment_alignments, alignments, segment_metadata, timeline,
-    )
-    if not anchors:
-        return None, [], [], skipped_misaligned
-
-    inliers = _reject_outliers(anchors)
-    placement = build_recording_placement(
-        recording, recording_alignment, segment_alignments, alignments, segment_metadata, timeline,
-    )
-
-    return placement, anchors, inliers, skipped_misaligned
+    return anchors, skipped

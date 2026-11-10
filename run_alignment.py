@@ -2,24 +2,33 @@ import whisperx
 import gc
 import json
 import os
-import re
 import traceback
 import torch
 from pathlib import Path
 from whisperx.diarize import DiarizationPipeline
+
+from utils.io import TRANSCRIPTS_DIR, safe_stem, transcript_path
 
 # -----------------------------
 # Configuration
 # -----------------------------
 MAX_RETRIES = 3     # per-file retry attempts before giving up as a permanent failure
 
-# Load token from environment instead of hardcoding it.
-# Set it once in your shell: export HF_TOKEN="your_token_here"
+# Load token from environment instead of hardcoding it: either the
+# shell (export HF_TOKEN="your_token_here") or a gitignored .env file
+# (HF_TOKEN=your_token_here). A value already in the shell wins.
+if os.path.exists(".env"):
+    with open(".env", encoding="utf-8") as f:
+        for line in f:
+            key, sep, value = line.strip().partition("=")
+            if sep and not key.startswith("#"):
+                os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
 YOUR_HF_TOKEN = os.environ.get("HF_TOKEN")
 if not YOUR_HF_TOKEN:
     raise RuntimeError(
-        "HF_TOKEN environment variable not set. "
-        "Run: export HF_TOKEN='your_token_here' before running this script."
+        "HF_TOKEN not set. Add HF_TOKEN=your_token_here to .env, or "
+        "run: export HF_TOKEN='your_token_here' before running this script."
     )
 
 
@@ -31,7 +40,7 @@ RECORDINGS_DIR = "RECORDINGS"           # folder containing all input recordings
 AUDIO_EXTENSIONS = {".m4a", ".mp3", ".wav", ".mp4", ".flac", ".aac"}
 
 # Output directories
-transcripts_dir = "Output/Transcripts"  # one combined transcript file per recording
+transcripts_dir = TRANSCRIPTS_DIR  # one combined transcript file per recording
 meta_dir = "Meta"
 raw_results_dir = os.path.join(meta_dir, "Raw_Results")  # phase 1 output lives here
 
@@ -69,16 +78,7 @@ def log_error(context, error_text):
 def raw_result_path(audio_file: str) -> str:
     """One JSON per recording, named after its stem. Assumes unique stems
     within RECORDINGS_DIR (true for a flat, non-recursive folder)."""
-    stem = Path(audio_file).stem
-    safe_stem = re.sub(r"[^\w\-.() ]", "_", stem)
-    return os.path.join(raw_results_dir, f"{safe_stem}.json")
-
-
-def transcript_path(audio_file: str) -> str:
-    """One combined transcript .txt per recording, named after its stem."""
-    stem = Path(audio_file).stem
-    safe_stem = re.sub(r"[^\w\-.() ]", "_", stem)
-    return os.path.join(transcripts_dir, f"{safe_stem}.txt")
+    return os.path.join(raw_results_dir, f"{safe_stem(audio_file)}.json")
 
 
 # -----------------------------
