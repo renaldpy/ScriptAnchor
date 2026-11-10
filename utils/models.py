@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
@@ -1161,3 +1163,16 @@ class OtioBuildResult:
 
     missing_media: list[str]
     errors: list[str]   
+
+
+KIND_UNKNOWN = "unknown"
+KIND_POSITION = "position"
+
+
+@dataclass(frozen=True)
+class Decision:
+    """A person's placement choice for one recording (decisions file, D25)."""
+
+    kind: str  # "unknown" or "position"
+    first_word: int | None = None
+    last_word: int | None = None

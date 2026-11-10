@@ -30,7 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
-from utils.decisions_file import KIND_UNKNOWN, Decision
+from utils.models import KIND_UNKNOWN, Decision
 
 STATUS_PLACED = "placed"
 STATUS_UNKNOWN = "unknown"

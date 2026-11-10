@@ -1,5 +1,5 @@
 """Tests for engine.recording_evidence (regions, D20). Self-contained fixtures."""
-from utils.decisions_file import Decision
+from utils.models import Decision
 from engine.recording_evidence import (
     CandidateSpan,
     DEFAULT_MIN_DOMINANCE,

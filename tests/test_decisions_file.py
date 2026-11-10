@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from utils.decisions_file import Decision, load_decisions
+from utils.decisions_file import load_decisions
+from utils.models import Decision
 
 KNOWN = {"a.m4a", "b.m4a", "c.m4a"}
 
@@ -77,3 +78,22 @@ def test_invalid_json_error_names_the_path(tmp_path):
 def test_missing_file_raises_file_not_found_naming_the_path(tmp_path):
     with pytest.raises(FileNotFoundError, match="nope.json"):
         load_decisions(str(tmp_path / "nope.json"), KNOWN)
+
+
+def test_duplicate_recording_key_rejected_naming_it(tmp_path):
+    path = write(tmp_path, '{"a.m4a": "unknown", "a.m4a": {"first_word": 1}}')
+    with pytest.raises(ValueError, match="duplicate.*a.m4a"):
+        load_decisions(path, KNOWN)
+
+
+def test_utf8_bom_file_loads(tmp_path):
+    path = tmp_path / "bom.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"a.m4a": "unknown"}')
+    assert load_decisions(str(path), KNOWN) == {"a.m4a": Decision("unknown")}
+
+
+def test_non_ascii_recording_name_loads(tmp_path):
+    name = "café take éè.m4a"
+    path = tmp_path / "u.json"
+    path.write_text(json.dumps({name: "unknown"}, ensure_ascii=False), encoding="utf-8")
+    assert load_decisions(str(path), {name}) == {name: Decision("unknown")}

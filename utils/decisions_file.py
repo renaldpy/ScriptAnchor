@@ -12,19 +12,10 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Collection
-from dataclasses import dataclass
-from typing import Optional
 
-KIND_UNKNOWN = "unknown"
-KIND_POSITION = "position"
+from utils.models import KIND_POSITION, KIND_UNKNOWN, Decision
+
 _ALLOWED_KEYS = frozenset({"first_word", "last_word"})
-
-
-@dataclass(frozen=True)
-class Decision:
-    kind: str  # "unknown" or "position"
-    first_word: Optional[int] = None
-    last_word: Optional[int] = None
 
 
 def _word_index(name: str, key: str, value: object) -> int:
@@ -57,10 +48,19 @@ def _parse_entry(name: str, entry: object) -> Decision:
     return Decision(KIND_POSITION, first, last)
 
 
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    seen: dict[str, object] = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate recording entry {key!r} in decisions file")
+        seen[key] = value
+    return seen
+
+
 def _read_json(path: str | os.PathLike[str]) -> object:
     try:
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
+        with open(path, encoding="utf-8-sig") as handle:
+            return json.load(handle, object_pairs_hook=_no_duplicate_keys)
     except FileNotFoundError:
         raise FileNotFoundError(f"decisions file not found: {os.fspath(path)}") from None
     except json.JSONDecodeError as exc:
