@@ -135,12 +135,29 @@ def _validated_chain_metadata(
     """Return a plain-dict copy, or raise ValueError naming the recording."""
 
     try:
-        return json.loads(json.dumps(metadata))
+        return json.loads(json.dumps(metadata, allow_nan=False))
     except (TypeError, ValueError) as error:
         raise ValueError(
             f"clip_metadata for {recording_file!r} is not JSON-serialisable: "
             f"{error}"
         ) from error
+
+
+def _check_metadata_keys(
+    export_timeline: ExportTimeline,
+    clip_metadata: Mapping[str, Mapping[str, object]] | None,
+) -> None:
+    """Raise ValueError naming clip_metadata keys that match no clip."""
+
+    if not clip_metadata:
+        return
+    known = {c.recording_file for t in export_timeline.tracks for c in t.clips}
+    unmatched = sorted(set(clip_metadata) - known)
+    if unmatched:
+        raise ValueError(
+            "clip_metadata has key(s) matching no clip in the timeline: "
+            + ", ".join(repr(k) for k in unmatched)
+        )
 
 
 def _marker_name(first: int, last: int) -> str:
@@ -266,13 +283,12 @@ def _build_otio_track(
 
     clips = export_track.clips
     is_unused = bool(clips) and all(c.reason == UNUSED_REASON for c in clips)
+    # Step 9.34: naming ("A1"/"A2") is an export-configuration concern
+    # applied by the driver script, not hard-coded here. Empty string,
+    # not None -- otio.schema.Track's constructor requires a str
+    # (verified empirically: name=None raises TypeError).
     track = otio.schema.Track(
-        name=UNUSED_TRACK_NAME if is_unused else "",  # Step 9.34: naming ("A1"/"A2") is an
-                  # export-configuration concern applied by the
-                  # driver script, not hard-coded here. Empty string,
-                  # not None -- otio.schema.Track's constructor
-                  # requires a str (verified empirically: name=None
-                  # raises TypeError).
+        name=UNUSED_TRACK_NAME if is_unused else "",
         kind=otio.schema.TrackKind.Audio,
     )
 
@@ -330,7 +346,8 @@ def build_otio_timeline(
 ) -> otio.schema.Timeline:
     """
     Optional `markers` / `clip_metadata`: see the module docstring.
-    Marker display in DaVinci Resolve is UNVERIFIED.
+    Marker display in DaVinci Resolve is UNVERIFIED. A clip_metadata key
+    matching no clip raises ValueError naming it (D24: no silent drops).
 
     Strict conversion. Raises ValueError if ANY referenced recording
     file does not exist on disk (Step 9.30) -- checked for every clip
@@ -342,6 +359,8 @@ def build_otio_timeline(
     see that function for why this stage shouldn't abort the whole
     export over one missing file.
     """
+
+    _check_metadata_keys(export_timeline, clip_metadata)
 
     missing = [
         clip.recording_file
@@ -378,7 +397,8 @@ def build_otio_timeline_result(
 ) -> OtioBuildResult:
     """
     Accepts the same optional `markers` / `clip_metadata` as
-    build_otio_timeline() and forwards them.
+    build_otio_timeline() and forwards them (unmatched clip_metadata
+    keys raise ValueError).
 
     Graceful conversion. A clip whose media file is missing is
     excluded from the resulting OTIO timeline (replaced with a
@@ -386,6 +406,8 @@ def build_otio_timeline_result(
     position) and recorded in `missing_media` -- the rest of the
     export still proceeds.
     """
+
+    _check_metadata_keys(export_timeline, clip_metadata)
 
     timeline = otio.schema.Timeline(name=export_timeline.name)
 

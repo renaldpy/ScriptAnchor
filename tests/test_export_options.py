@@ -179,3 +179,73 @@ def test_xmeml_write_with_markers_does_not_raise(env):
     except otio.exceptions.NoKnownAdapterError:  # adapter not installed
         pytest.skip("fcp_xml adapter not installed")
     assert out.exists()
+
+
+# ---- fix round 1 ----
+
+@pytest.mark.parametrize("bad", [0, -24.0, float("nan"), float("inf")])
+@pytest.mark.parametrize("builder_name", ["build_export_plan", "build_export_plan_result"])
+def test_both_plan_builders_raise_for_bad_fps(env, bad, builder_name):
+    from engine import timeline_export
+
+    _, paths = env
+    plan = assign_tracks(placed=[make_clip(paths["a"], 0.0, 4.0, reason="placed")])
+    builder = getattr(timeline_export, builder_name)
+    with pytest.raises(ValueError, match="fps"):
+        builder(plan, TimelineExportSettings(fps=bad, timeline_name="t"))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_metadata_rejected_naming_recording(env, bad):
+    _, paths = env
+    with pytest.raises(ValueError, match="a.wav"):
+        build_otio_timeline(_export(paths), clip_metadata={paths["a"]: {"score": bad}})
+
+
+def test_unmatched_clip_metadata_key_rejected_naming_it(env):
+    _, paths = env
+    with pytest.raises(ValueError, match="typo.wav"):
+        build_otio_timeline(
+            _export(paths),
+            clip_metadata={paths["a"]: {"x": 1}, "RECORDINGS/typo.wav": {"x": 2}},
+        )
+    with pytest.raises(ValueError, match="typo.wav"):
+        build_otio_timeline_result(
+            _export(paths), clip_metadata={"RECORDINGS/typo.wav": {"x": 2}}
+        )
+
+
+def test_all_matching_or_empty_clip_metadata_passes(env):
+    _, paths = env
+    export = _export(paths)
+    build_otio_timeline(
+        export, clip_metadata={paths["a"]: {"x": 1}, paths["u"]: {"x": 2}}
+    )
+    base = otio.adapters.write_to_string(build_otio_timeline(export))
+    for empty in (None, {}):
+        got = otio.adapters.write_to_string(
+            build_otio_timeline(export, clip_metadata=empty)
+        )
+        assert got == base
+
+
+def test_marker_at_zero_is_frame_zero(env):
+    _, paths = env
+    tl = build_otio_timeline(_export(paths), markers=[Brk(0.0, 1, 1)])
+    assert list(tl.tracks.markers)[0].marked_range.start_time.value == 0
+
+
+def test_marker_beyond_timeline_end_not_clamped_and_writes(env):
+    tmp_path, paths = env
+    tl = build_otio_timeline(_export(paths), markers=[Brk(100.0, 1, 2)])
+    assert list(tl.tracks.markers)[0].marked_range.start_time.value == 2400
+    write_otio(tl, str(tmp_path / "o" / "t.otio"))
+    write_xmeml(tl, str(tmp_path / "o" / "t.xml"))
+
+
+def test_result_builder_empty_markers_same_as_omitted(env):
+    _, paths = env
+    export = _export(paths)
+    a = build_otio_timeline_result(export).otio_timeline
+    b = build_otio_timeline_result(export, markers=[]).otio_timeline
+    assert otio.adapters.write_to_string(a) == otio.adapters.write_to_string(b)

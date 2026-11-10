@@ -395,6 +395,10 @@ def build_export_plan_result(
     reported in `clip_results` regardless of outcome -- one bad clip
     never aborts the batch.
 
+    A bad settings.fps (nan, inf, <= 0) RAISES ValueError instead: it is
+    a global setting problem, while per-clip problems still go through
+    the result.
+
     A track-level overlap (seconds or frame space) is different: it's
     not attributable to one bad clip, so rather than guessing which
     of two colliding clips to keep, the ENTIRE TRACK is excluded from
