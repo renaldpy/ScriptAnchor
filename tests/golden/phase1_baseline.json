@@ -1,0 +1,813 @@
+{
+ "clip_count": 134,
+ "clips": [
+  {
+   "end": 18.688,
+   "recording": "New Recording 208.m4a",
+   "start": 0.0,
+   "track": 0
+  },
+  {
+   "end": 42.653,
+   "recording": "New Recording 310.m4a",
+   "start": 21.149,
+   "track": 0
+  },
+  {
+   "end": 59.894,
+   "recording": "New Recording 311.m4a",
+   "start": 42.742,
+   "track": 0
+  },
+  {
+   "end": 102.378,
+   "recording": "New Recording 313.m4a",
+   "start": 60.479,
+   "track": 0
+  },
+  {
+   "end": 136.131,
+   "recording": "New Recording 215(1).m4a",
+   "start": 127.598,
+   "track": 0
+  },
+  {
+   "end": 186.179,
+   "recording": "New Recording 217(1).m4a",
+   "start": 164.76,
+   "track": 0
+  },
+  {
+   "end": 267.057,
+   "recording": "New Recording 219.m4a",
+   "start": 220.721,
+   "track": 0
+  },
+  {
+   "end": 301.023,
+   "recording": "New Recording 221(1).m4a",
+   "start": 268.767,
+   "track": 0
+  },
+  {
+   "end": 354.247,
+   "recording": "New Recording 224.m4a",
+   "start": 319.09,
+   "track": 0
+  },
+  {
+   "end": 387.746,
+   "recording": "New Recording 226.m4a",
+   "start": 361.293,
+   "track": 0
+  },
+  {
+   "end": 434.937,
+   "recording": "New Recording 228(1).m4a",
+   "start": 403.278,
+   "track": 0
+  },
+  {
+   "end": 482.686,
+   "recording": "New Recording 233(1).m4a",
+   "start": 458.281,
+   "track": 0
+  },
+  {
+   "end": 520.615,
+   "recording": "New Recording 235.m4a",
+   "start": 482.898,
+   "track": 0
+  },
+  {
+   "end": 529.079,
+   "recording": "New Recording 213(1).m4a",
+   "start": 523.106,
+   "track": 0
+  },
+  {
+   "end": 535.088,
+   "recording": "New Recording 215.m4a",
+   "start": 529.115,
+   "track": 0
+  },
+  {
+   "end": 541.603,
+   "recording": "New Recording 214.m4a",
+   "start": 538.019,
+   "track": 0
+  },
+  {
+   "end": 580.913,
+   "recording": "New Recording 225.m4a",
+   "start": 563.42,
+   "track": 0
+  },
+  {
+   "end": 610.592,
+   "recording": "New Recording 226(1).m4a",
+   "start": 587.125,
+   "track": 0
+  },
+  {
+   "end": 641.697,
+   "recording": "New Recording 229(1).m4a",
+   "start": 628.044,
+   "track": 0
+  },
+  {
+   "end": 672.048,
+   "recording": "New Recording 231.m4a",
+   "start": 646.704,
+   "track": 0
+  },
+  {
+   "end": 701.983,
+   "recording": "New Recording 232(1).m4a",
+   "start": 672.372,
+   "track": 0
+  },
+  {
+   "end": 725.841,
+   "recording": "New Recording 235(1).m4a",
+   "start": 721.318,
+   "track": 0
+  },
+  {
+   "end": 758.727,
+   "recording": "New Recording 239.m4a",
+   "start": 737.906,
+   "track": 0
+  },
+  {
+   "end": 784.635,
+   "recording": "New Recording 241.m4a",
+   "start": 759.12,
+   "track": 0
+  },
+  {
+   "end": 819.964,
+   "recording": "New Recording 243.m4a",
+   "start": 793.511,
+   "track": 0
+  },
+  {
+   "end": 826.19,
+   "recording": "New Recording 247.m4a",
+   "start": 821.497,
+   "track": 0
+  },
+  {
+   "end": 838.008,
+   "recording": "New Recording 253.m4a",
+   "start": 830.328,
+   "track": 0
+  },
+  {
+   "end": 866.993,
+   "recording": "New Recording 257.m4a",
+   "start": 849.329,
+   "track": 0
+  },
+  {
+   "end": 900.543,
+   "recording": "New Recording 260.m4a",
+   "start": 884.756,
+   "track": 0
+  },
+  {
+   "end": 918.585,
+   "recording": "New Recording 265.m4a",
+   "start": 903.822,
+   "track": 0
+  },
+  {
+   "end": 936.457,
+   "recording": "New Recording 267.m4a",
+   "start": 922.036,
+   "track": 0
+  },
+  {
+   "end": 978.377,
+   "recording": "New Recording 270.m4a",
+   "start": 948.084,
+   "track": 0
+  },
+  {
+   "end": 1019.453,
+   "recording": "New Recording 274.m4a",
+   "start": 1010.237,
+   "track": 0
+  },
+  {
+   "end": 1064.302,
+   "recording": "New Recording 276.m4a",
+   "start": 1032.558,
+   "track": 0
+  },
+  {
+   "end": 1100.409,
+   "recording": "New Recording 279.m4a",
+   "start": 1079.417,
+   "track": 0
+  },
+  {
+   "end": 1136.401,
+   "recording": "New Recording 282.m4a",
+   "start": 1111.654,
+   "track": 0
+  },
+  {
+   "end": 1159.373,
+   "recording": "New Recording 285.m4a",
+   "start": 1149.389,
+   "track": 0
+  },
+  {
+   "end": 1181.177,
+   "recording": "New Recording 289.m4a",
+   "start": 1174.009,
+   "track": 0
+  },
+  {
+   "end": 1203.292,
+   "recording": "New Recording 290.m4a",
+   "start": 1181.447,
+   "track": 0
+  },
+  {
+   "end": 1275.416,
+   "recording": "New Recording 294.m4a",
+   "start": 1238.552,
+   "track": 0
+  },
+  {
+   "end": 1298.215,
+   "recording": "New Recording 299.m4a",
+   "start": 1285.842,
+   "track": 0
+  },
+  {
+   "end": 1348.524,
+   "recording": "New Recording 303.m4a",
+   "start": 1316.951,
+   "track": 0
+  },
+  {
+   "end": 1376.497,
+   "recording": "New Recording 306.m4a",
+   "start": 1364.977,
+   "track": 0
+  },
+  {
+   "end": 18.399,
+   "recording": "New Recording 307.m4a",
+   "start": 1.162,
+   "track": 1
+  },
+  {
+   "end": 45.333,
+   "recording": "New Recording 309.m4a",
+   "start": 38.762,
+   "track": 1
+  },
+  {
+   "end": 67.814,
+   "recording": "New Recording 212.m4a",
+   "start": 51.515,
+   "track": 1
+  },
+  {
+   "end": 100.968,
+   "recording": "New Recording 213.m4a",
+   "start": 68.627,
+   "track": 1
+  },
+  {
+   "end": 141.956,
+   "recording": "New Recording 214(1).m4a",
+   "start": 101.337,
+   "track": 1
+  },
+  {
+   "end": 218.692,
+   "recording": "New Recording 218.m4a",
+   "start": 185.241,
+   "track": 1
+  },
+  {
+   "end": 270.671,
+   "recording": "New Recording 220.m4a",
+   "start": 248.058,
+   "track": 1
+  },
+  {
+   "end": 364.998,
+   "recording": "New Recording 222(1).m4a",
+   "start": 297.243,
+   "track": 1
+  },
+  {
+   "end": 403.597,
+   "recording": "New Recording 227.m4a",
+   "start": 385.762,
+   "track": 1
+  },
+  {
+   "end": 430.354,
+   "recording": "New Recording 229.m4a",
+   "start": 403.645,
+   "track": 1
+  },
+  {
+   "end": 434.261,
+   "recording": "New Recording 231(1).m4a",
+   "start": 430.421,
+   "track": 1
+  },
+  {
+   "end": 484.416,
+   "recording": "New Recording 234(1).m4a",
+   "start": 475.115,
+   "track": 1
+  },
+  {
+   "end": 531.257,
+   "recording": "New Recording 212(1).m4a",
+   "start": 516.238,
+   "track": 1
+  },
+  {
+   "end": 541.567,
+   "recording": "New Recording 216(1).m4a",
+   "start": 538.239,
+   "track": 1
+  },
+  {
+   "end": 608.541,
+   "recording": "New Recording 227(1).m4a",
+   "start": 587.634,
+   "track": 1
+  },
+  {
+   "end": 647.068,
+   "recording": "New Recording 230.m4a",
+   "start": 636.487,
+   "track": 1
+  },
+  {
+   "end": 702.915,
+   "recording": "New Recording 232(2).m4a",
+   "start": 672.451,
+   "track": 1
+  },
+  {
+   "end": 741.022,
+   "recording": "New Recording 238.m4a",
+   "start": 722.846,
+   "track": 1
+  },
+  {
+   "end": 798.177,
+   "recording": "New Recording 242.m4a",
+   "start": 781.964,
+   "track": 1
+  },
+  {
+   "end": 824.286,
+   "recording": "New Recording 244.m4a",
+   "start": 812.766,
+   "track": 1
+  },
+  {
+   "end": 851.307,
+   "recording": "New Recording 256.m4a",
+   "start": 833.814,
+   "track": 1
+  },
+  {
+   "end": 867.48,
+   "recording": "New Recording 258.m4a",
+   "start": 858.861,
+   "track": 1
+  },
+  {
+   "end": 898.242,
+   "recording": "New Recording 261.m4a",
+   "start": 887.831,
+   "track": 1
+  },
+  {
+   "end": 919.897,
+   "recording": "New Recording 266.m4a",
+   "start": 914.948,
+   "track": 1
+  },
+  {
+   "end": 954.2,
+   "recording": "New Recording 273.m4a",
+   "start": 922.797,
+   "track": 1
+  },
+  {
+   "end": 978.168,
+   "recording": "New Recording 271.m4a",
+   "start": 954.275,
+   "track": 1
+  },
+  {
+   "end": 1035.131,
+   "recording": "New Recording 275.m4a",
+   "start": 1013.542,
+   "track": 1
+  },
+  {
+   "end": 1100.297,
+   "recording": "New Recording 278.m4a",
+   "start": 1057.63,
+   "track": 1
+  },
+  {
+   "end": 1153.151,
+   "recording": "New Recording 283.m4a",
+   "start": 1133.098,
+   "track": 1
+  },
+  {
+   "end": 1181.335,
+   "recording": "New Recording 286.m4a",
+   "start": 1156.076,
+   "track": 1
+  },
+  {
+   "end": 1246.921,
+   "recording": "New Recording 292.m4a",
+   "start": 1200.67,
+   "track": 1
+  },
+  {
+   "end": 1263.973,
+   "recording": "New Recording 296.m4a",
+   "start": 1247.589,
+   "track": 1
+  },
+  {
+   "end": 1296.85,
+   "recording": "New Recording 298.m4a",
+   "start": 1273.213,
+   "track": 1
+  },
+  {
+   "end": 1316.171,
+   "recording": "New Recording 301.m4a",
+   "start": 1297.483,
+   "track": 1
+  },
+  {
+   "end": 1325.099,
+   "recording": "New Recording 302.m4a",
+   "start": 1317.504,
+   "track": 1
+  },
+  {
+   "end": 1373.632,
+   "recording": "New Recording 305.m4a",
+   "start": 1347.947,
+   "track": 1
+  },
+  {
+   "end": 41.661,
+   "recording": "New Recording 210.m4a",
+   "start": 15.549,
+   "track": 2
+  },
+  {
+   "end": 60.235,
+   "recording": "New Recording 312.m4a",
+   "start": 42.315,
+   "track": 2
+  },
+  {
+   "end": 129.348,
+   "recording": "New Recording 262.m4a",
+   "start": 128.58,
+   "track": 2
+  },
+  {
+   "end": 164.578,
+   "recording": "New Recording 216.m4a",
+   "start": 134.455,
+   "track": 2
+  },
+  {
+   "end": 300.104,
+   "recording": "New Recording 221.m4a",
+   "start": 268.787,
+   "track": 2
+  },
+  {
+   "end": 389.489,
+   "recording": "New Recording 225(1).m4a",
+   "start": 347.761,
+   "track": 2
+  },
+  {
+   "end": 433.828,
+   "recording": "New Recording 230(1).m4a",
+   "start": 429.988,
+   "track": 2
+  },
+  {
+   "end": 521.217,
+   "recording": "New Recording 236.m4a",
+   "start": 482.476,
+   "track": 2
+  },
+  {
+   "end": 562.212,
+   "recording": "New Recording 223.m4a",
+   "start": 539.257,
+   "track": 2
+  },
+  {
+   "end": 642.102,
+   "recording": "New Recording 228.m4a",
+   "start": 608.481,
+   "track": 2
+  },
+  {
+   "end": 716.738,
+   "recording": "New Recording 236(1).m4a",
+   "start": 697.026,
+   "track": 2
+  },
+  {
+   "end": 740.812,
+   "recording": "New Recording 237.m4a",
+   "start": 723.489,
+   "track": 2
+  },
+  {
+   "end": 826.184,
+   "recording": "New Recording 250.m4a",
+   "start": 821.661,
+   "track": 2
+  },
+  {
+   "end": 851.567,
+   "recording": "New Recording 255.m4a",
+   "start": 834.5,
+   "track": 2
+  },
+  {
+   "end": 890.779,
+   "recording": "New Recording 259.m4a",
+   "start": 863.131,
+   "track": 2
+  },
+  {
+   "end": 922.518,
+   "recording": "New Recording 263.m4a",
+   "start": 894.273,
+   "track": 2
+  },
+  {
+   "end": 954.566,
+   "recording": "New Recording 268.m4a",
+   "start": 934.513,
+   "track": 2
+  },
+  {
+   "end": 999.978,
+   "recording": "New Recording 272.m4a",
+   "start": 973.695,
+   "track": 2
+  },
+  {
+   "end": 1062.75,
+   "recording": "New Recording 277.m4a",
+   "start": 1033.054,
+   "track": 2
+  },
+  {
+   "end": 1099.008,
+   "recording": "New Recording 280.m4a",
+   "start": 1091.243,
+   "track": 2
+  },
+  {
+   "end": 1151.56,
+   "recording": "New Recording 284.m4a",
+   "start": 1133.213,
+   "track": 2
+  },
+  {
+   "end": 1179.175,
+   "recording": "New Recording 287.m4a",
+   "start": 1156.22,
+   "track": 2
+  },
+  {
+   "end": 1203.412,
+   "recording": "New Recording 291.m4a",
+   "start": 1181.14,
+   "track": 2
+  },
+  {
+   "end": 1274.966,
+   "recording": "New Recording 295.m4a",
+   "start": 1238.87,
+   "track": 2
+  },
+  {
+   "end": 1318.472,
+   "recording": "New Recording 300.m4a",
+   "start": 1297.565,
+   "track": 2
+  },
+  {
+   "end": 37.853,
+   "recording": "New Recording 308.m4a",
+   "start": 15.752,
+   "track": 3
+  },
+  {
+   "end": 68.337,
+   "recording": "New Recording 211(1).m4a",
+   "start": 42.908,
+   "track": 3
+  },
+  {
+   "end": 357.317,
+   "recording": "New Recording 223(1).m4a",
+   "start": 297.498,
+   "track": 3
+  },
+  {
+   "end": 482.078,
+   "recording": "New Recording 232.m4a",
+   "start": 432.243,
+   "track": 3
+  },
+  {
+   "end": 514.572,
+   "recording": "New Recording 211.m4a",
+   "start": 483.34,
+   "track": 3
+  },
+  {
+   "end": 561.677,
+   "recording": "New Recording 224(1).m4a",
+   "start": 539.32,
+   "track": 3
+  },
+  {
+   "end": 716.15,
+   "recording": "New Recording 234.m4a",
+   "start": 698.742,
+   "track": 3
+  },
+  {
+   "end": 761.05,
+   "recording": "New Recording 240.m4a",
+   "start": 738.01,
+   "track": 3
+  },
+  {
+   "end": 825.233,
+   "recording": "New Recording 249.m4a",
+   "start": 821.905,
+   "track": 3
+  },
+  {
+   "end": 907.787,
+   "recording": "New Recording 264.m4a",
+   "start": 896.608,
+   "track": 3
+  },
+  {
+   "end": 948.597,
+   "recording": "New Recording 269.m4a",
+   "start": 914.976,
+   "track": 3
+  },
+  {
+   "end": 1134.699,
+   "recording": "New Recording 281.m4a",
+   "start": 1097.323,
+   "track": 3
+  },
+  {
+   "end": 1178.813,
+   "recording": "New Recording 288.m4a",
+   "start": 1174.29,
+   "track": 3
+  },
+  {
+   "end": 1243.467,
+   "recording": "New Recording 293.m4a",
+   "start": 1201.739,
+   "track": 3
+  },
+  {
+   "end": 1273.909,
+   "recording": "New Recording 297.m4a",
+   "start": 1261.877,
+   "track": 3
+  },
+  {
+   "end": 1344.9,
+   "recording": "New Recording 304.m4a",
+   "start": 1317.508,
+   "track": 3
+  },
+  {
+   "end": 47.769,
+   "recording": "New Recording 209.m4a",
+   "start": 15.769,
+   "track": 4
+  },
+  {
+   "end": 554.044,
+   "recording": "New Recording 220(1).m4a",
+   "start": 539.537,
+   "track": 4
+  },
+  {
+   "end": 717.401,
+   "recording": "New Recording 233.m4a",
+   "start": 699.566,
+   "track": 4
+  },
+  {
+   "end": 825.006,
+   "recording": "New Recording 248.m4a",
+   "start": 821.934,
+   "track": 4
+  },
+  {
+   "end": 555.407,
+   "recording": "New Recording 221(2).m4a",
+   "start": 539.62,
+   "track": 5
+  },
+  {
+   "end": 825.57,
+   "recording": "New Recording 245.m4a",
+   "start": 821.986,
+   "track": 5
+  },
+  {
+   "end": 555.168,
+   "recording": "New Recording 222.m4a",
+   "start": 539.808,
+   "track": 6
+  },
+  {
+   "end": 826.434,
+   "recording": "New Recording 251.m4a",
+   "start": 822.253,
+   "track": 6
+  },
+  {
+   "end": 562.986,
+   "recording": "New Recording 218(1).m4a",
+   "start": 539.861,
+   "track": 7
+  },
+  {
+   "end": 825.174,
+   "recording": "New Recording 246.m4a",
+   "start": 822.358,
+   "track": 7
+  },
+  {
+   "end": 569.043,
+   "recording": "New Recording 217.m4a",
+   "start": 540.03,
+   "track": 8
+  },
+  {
+   "end": 837.477,
+   "recording": "New Recording 254.m4a",
+   "start": 823.226,
+   "track": 8
+  },
+  {
+   "end": 562.15,
+   "recording": "New Recording 219(1).m4a",
+   "start": 540.049,
+   "track": 9
+  },
+  {
+   "end": 837.721,
+   "recording": "New Recording 252.m4a",
+   "start": 823.641,
+   "track": 9
+  }
+ ],
+ "placed": 134,
+ "speaking_rate": 2.1308,
+ "track_count": 10,
+ "unmatched": 0
+}
