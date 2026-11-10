@@ -48,19 +48,26 @@ def _parse_entry(name: str, entry: object) -> Decision:
     return Decision(KIND_POSITION, first, last)
 
 
-def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    seen: dict[str, object] = {}
-    for key, value in pairs:
-        if key in seen:
-            raise ValueError(f"duplicate recording entry {key!r} in decisions file")
-        seen[key] = value
-    return seen
+def _duplicate_key_guard(path: str | os.PathLike[str]):
+    """Return an object_pairs_hook that rejects repeated keys, naming the file."""
+
+    def hook(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        seen: dict[str, object] = {}
+        for key, value in pairs:
+            if key in seen:
+                raise ValueError(
+                    f"duplicate key {key!r} in decisions file {os.fspath(path)}"
+                )
+            seen[key] = value
+        return seen
+
+    return hook
 
 
 def _read_json(path: str | os.PathLike[str]) -> object:
     try:
         with open(path, encoding="utf-8-sig") as handle:
-            return json.load(handle, object_pairs_hook=_no_duplicate_keys)
+            return json.load(handle, object_pairs_hook=_duplicate_key_guard(path))
     except FileNotFoundError:
         raise FileNotFoundError(f"decisions file not found: {os.fspath(path)}") from None
     except json.JSONDecodeError as exc:

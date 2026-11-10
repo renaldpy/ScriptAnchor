@@ -82,7 +82,7 @@ def test_missing_file_raises_file_not_found_naming_the_path(tmp_path):
 
 def test_duplicate_recording_key_rejected_naming_it(tmp_path):
     path = write(tmp_path, '{"a.m4a": "unknown", "a.m4a": {"first_word": 1}}')
-    with pytest.raises(ValueError, match="duplicate.*a.m4a"):
+    with pytest.raises(ValueError, match=r"duplicate key 'a\.m4a'.*decisions\.json"):
         load_decisions(path, KNOWN)
 
 
