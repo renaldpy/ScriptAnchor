@@ -1,4 +1,5 @@
 """Tests for the read-only DaVinci Resolve .drt reader."""
+import copy
 import zipfile
 from pathlib import Path
 
@@ -119,19 +120,34 @@ def test_clip_missing_duration_names_clip(tmp_path):
         read_drt_clips(path)
 
 
-def test_non_integer_frames_rejected(tmp_path):
-    path = simple(tmp_path, [[clip_xml("odd.m4a", "abc", 24)]])
+@pytest.mark.parametrize("bad", ["abc", "1_0", " ", "1.5"])
+def test_non_integer_frames_rejected(tmp_path, bad):
+    path = simple(tmp_path, [[clip_xml("odd.m4a", bad, 24)]])
     with pytest.raises(ValueError, match="odd.m4a"):
         read_drt_clips(path)
 
 
-@pytest.mark.parametrize("prefix", [
-    "<!DOCTYPE x>",
-    "<!DOCTYPE x [<!ENTITY a 'b'>]>",
-])
-def test_doctype_entity_rejected(tmp_path, prefix):
-    path = make_drt(tmp_path, {SEQ: prefix + seq_xml([[]])})
-    with pytest.raises(ValueError, match="t.drt"):
+def _with_decl(inner, body="<r/>"):
+    return f"<?xml version='1.0'?>{inner}{body}"
+
+
+@pytest.mark.parametrize("doctype", ["<!DOCTYPE r>", "<!DocType r>"])
+def test_doctype_rejected(tmp_path, doctype):
+    path = make_drt(tmp_path, {SEQ: _with_decl(doctype)})
+    with pytest.raises(ValueError, match="t.drt.*DOCTYPE"):
+        read_drt_clips(path)
+
+
+@pytest.mark.parametrize("entity", ["<!ENTITY a 'b'>", "<!EnTiTy a 'b'>"])
+def test_entity_rejected(tmp_path, entity):
+    path = make_drt(tmp_path, {SEQ: _with_decl("", f"<r>{entity}</r>")})
+    with pytest.raises(ValueError, match="t.drt.*ENTITY"):
+        read_drt_clips(path)
+
+
+def test_doctype_with_entity_rejected(tmp_path):
+    path = make_drt(tmp_path, {SEQ: _with_decl("<!DOCTYPE r [<!ENTITY a 'b'>]>")})
+    with pytest.raises(ValueError, match="t.drt.*forbidden"):
         read_drt_clips(path)
 
 
@@ -141,17 +157,63 @@ def test_malformed_xml_rejected(tmp_path):
         read_drt_clips(path)
 
 
-def test_oversize_member_rejected(tmp_path, monkeypatch):
-    monkeypatch.setattr(drt_reader, "MAX_MEMBER_BYTES", 10)
+def test_declared_size_over_cap_rejected(tmp_path, monkeypatch):
     path = simple(tmp_path, [[clip_xml("a", 86400, 24)]])
-    with pytest.raises(ValueError, match="t.drt"):
+    size = len(seq_xml([[clip_xml("a", 86400, 24)]]))
+    monkeypatch.setattr(drt_reader, "MAX_MEMBER_BYTES", size - 1)
+    with pytest.raises(ValueError, match="t.drt.*too large"):
+        read_drt_clips(path)
+
+
+def test_real_content_over_cap_rejected(tmp_path, monkeypatch):
+    xml = seq_xml([[clip_xml("a", 86400, 24)]])
+    path = simple(tmp_path, [[clip_xml("a", 86400, 24)]])
+    monkeypatch.setattr(drt_reader, "MAX_MEMBER_BYTES", len(xml) - 1)
+    # Lie about size in the central directory so only the read bound can catch it.
+    real_infolist = zipfile.ZipFile.infolist
+
+    def lying(self):
+        infos = [copy.copy(i) for i in real_infolist(self)]
+        for info in infos:
+            info.file_size = 1
+        return infos
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", lying)
+    with pytest.raises(ValueError, match="t.drt.*too large"):
         read_drt_clips(path)
 
 
 def test_too_many_members_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(drt_reader, "MAX_MEMBERS", 1)
     path = simple(tmp_path, [[]])
-    with pytest.raises(ValueError, match="t.drt"):
+    with pytest.raises(ValueError, match="t.drt.*too many"):
+        read_drt_clips(path)
+
+
+def test_nested_track_clips_counted_once(tmp_path):
+    xml = ("<r><Sm2TiTrack><Sm2TiAudioClip><Name>x</Name><Start>86400</Start>"
+           "<Duration>24</Duration></Sm2TiAudioClip>"
+           "<Sm2TiTrack><Sm2TiAudioClip><Name>y</Name><Start>86400</Start>"
+           "<Duration>24</Duration></Sm2TiAudioClip></Sm2TiTrack></Sm2TiTrack></r>")
+    got = read_drt_clips(make_drt(tmp_path, {SEQ: xml}))
+    assert [(c.recording_file, c.track) for c in got] == [("x", 0), ("y", 1)]
+
+
+@pytest.mark.parametrize("fps", [float("nan"), float("inf"), float("-inf"), 0, -1])
+def test_non_finite_or_nonpositive_fps_rejected(tmp_path, fps):
+    with pytest.raises(ValueError, match="fps"):
+        read_drt_clips(simple(tmp_path, [[]]), fps=fps)
+
+
+def test_nested_seqcontainer_path_ignored(tmp_path):
+    xml = seq_xml([[clip_xml("a", 86400, 24)]])
+    path = make_drt(tmp_path, {"SeqContainer/sub/x.xml": xml, SEQ: xml})
+    assert len(read_drt_clips(path)) == 1
+
+
+def test_non_ascii_digits_rejected(tmp_path):
+    path = simple(tmp_path, [[clip_xml("odd.m4a", "١٠", 24)]])
+    with pytest.raises(ValueError, match="odd.m4a"):
         read_drt_clips(path)
 
 
@@ -175,6 +237,13 @@ REAL_TEST = Path("C:/Users/huzai/Downloads/PROJECT_VOICELINES_TEST.drt")
 REAL_FINAL = Path("C:/Users/huzai/Downloads/PROJECT_VOICELINES_FINAL.drt")
 
 
+def _counts(clips):
+    counts = {}
+    for c in clips:
+        counts[c.track] = counts.get(c.track, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 @pytest.mark.skipif(not (REAL_TEST.exists() and REAL_FINAL.exists()),
                     reason="real .drt files not present")
 def test_real_files_if_present():
@@ -188,8 +257,5 @@ def test_real_files_if_present():
         assert first.duration_seconds == 18.666667
     assert {c.track for c in test} <= set(range(1, 7))  # raw index: video track is 0
     assert {c.track for c in final} <= set(range(1, 10))
-    for clips in (test, final):
-        counts = {}
-        for c in clips:
-            counts[c.track] = counts.get(c.track, 0) + 1
-        print(dict(sorted(counts.items())))
+    assert _counts(test) == {1: 28, 2: 19, 3: 11, 4: 7, 5: 1, 6: 1}
+    assert _counts(final) == {1: 55, 2: 38, 3: 18, 4: 12, 5: 3, 6: 3, 7: 2, 8: 2, 9: 1}
