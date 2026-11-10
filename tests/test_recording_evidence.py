@@ -62,7 +62,7 @@ def test_larger_region_wins_on_matched_words_even_with_lower_confidence():
     assert result.ignored_segments == (1,)
 
 
-def test_equal_word_counts_broken_by_mean_confidence():
+def test_equal_word_counts_equal_segments_broken_by_confidence():
     segs = [seg(1, 100, 109, 0.4), seg(2, 10, 19, 0.9)]
     result = build_evidence("r.m4a", segs, [], EvidenceSettings(min_dominance=0.5))
     assert result.status == "placed"
@@ -77,3 +77,40 @@ def test_recording_without_matches_is_unknown():
         assert result.status == "unknown"
         assert result.anchored_words == ()
         assert result.reason
+
+
+def test_equal_word_counts_broken_by_word_weighted_confidence():
+    # One 10-word segment at 0.9 beats three segments (10 words) at 0.5, even
+    # though the three segments have the larger total confidence (1.5 > 0.9).
+    one = seg(1, 200, 209, 0.9)
+    three = [seg(2, 10, 13, 0.5), seg(3, 14, 16, 0.5), seg(4, 17, 19, 0.5)]
+    result = build_evidence("r.m4a", [one, *three], [], EvidenceSettings(min_dominance=0.5))
+    assert result.status == "placed"
+    assert result.first_word == 200
+    assert result.ignored_segments == (2, 3, 4)
+
+
+def test_unsorted_matched_words_are_ordered_by_min_and_max():
+    # (14..10) reversed then 12..16: by min/max the second starts inside the
+    # first, so they are two equal regions (unknown), not one chain.
+    first = SegmentEvidence(1, (14, 13, 12, 11, 10), 1.0, ())
+    second = SegmentEvidence(2, (12, 13, 14, 15, 16), 1.0, ())
+    result = build_evidence("r.m4a", [first, second], [], EvidenceSettings(min_dominance=0.9))
+    assert result.status == "unknown"
+
+
+def test_script_increasing_early_stray_is_part_of_the_region():
+    # Accepted D20 behaviour: a stray that increases in script order relative
+    # to the main region is absorbed into it (first_word widens).
+    segs = [seg(1, 5, 6, 0.3), seg(2, 100, 119)]
+    result = build_evidence("r.m4a", segs, [], EvidenceSettings())
+    assert result.status == "placed"
+    assert result.first_word == 5
+    assert result.ignored_segments == ()
+
+
+def test_shared_boundary_word_is_counted_once():
+    segs = [seg(1, 10, 14), seg(2, 14, 20)]
+    result = build_evidence("r.m4a", segs, [], EvidenceSettings(min_dominance=1.0))
+    assert result.status == "placed"
+    assert result.anchored_words == tuple(range(10, 21))

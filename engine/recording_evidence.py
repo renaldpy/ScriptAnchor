@@ -6,11 +6,11 @@ file override (D25) are added later; ``sentence_ranges`` and ``override``
 are accepted now so the call signature stays stable.
 
 Region rule: a region is a chain of segments (audio order) whose matched
-script words increase: each segment's first matched word is >= the previous
-chain segment's last matched word.  Segments are not required to be adjacent,
+script words increase: each segment's lowest matched word is >= the previous
+chain segment's highest matched word.  Segments are not required to be adjacent,
 so a stray segment in the middle of a recording does not split the main
-region in two.  The chain with the most matched words (ties: highest total
-confidence) decides placement if its share of all matched words reaches
+region in two.  The chain with the most matched words (ties: highest
+word-weighted confidence) decides placement if its share of all matched words reaches
 ``min_dominance``.  Every other segment that has matches is ignored for
 placement and listed in ``ignored_segments``.  Segments without matched words
 belong to no region and are not reported as ignored.
@@ -67,22 +67,39 @@ class RecordingEvidence:
 Region = tuple[SegmentEvidence, ...]
 
 
-def _chain_key(chain: Region) -> tuple[int, float]:
-    return (sum(len(s.matched_words) for s in chain), sum(s.confidence for s in chain))
-
-
 def _best_region(segments: Sequence[SegmentEvidence]) -> Region:
-    """Heaviest chain of segments whose matched words increase in script order."""
+    """Heaviest chain of segments whose matched words increase in script order.
+
+    Score per chain is (matched words, word-weighted confidence), where the
+    second term is sum(confidence * len(matched_words)); for equal word counts
+    it orders chains exactly like the word-weighted mean confidence.  Both
+    terms are additive, so an O(n^2) DP with back-pointers is optimal.
+    """
+    # Accepted D20 behaviour: a stray that increases in script order relative
+    # to the main region joins the chain, wherever it is in audio order.
     matched = [s for s in segments if s.matched_words]
-    chains: list[Region] = []
+    lows = [min(s.matched_words) for s in matched]
+    highs = [max(s.matched_words) for s in matched]
+    scores: list[tuple[int, float]] = []
+    previous: list[Optional[int]] = []
     for i, segment in enumerate(matched):
-        best_prefix: Region = ()
+        words = len(segment.matched_words)
+        own = (words, segment.confidence * words)
+        best_j: Optional[int] = None
         for j in range(i):
-            fits = matched[j].matched_words[-1] <= segment.matched_words[0]
-            if fits and _chain_key(chains[j]) > _chain_key(best_prefix):
-                best_prefix = chains[j]
-        chains.append(best_prefix + (segment,))
-    return max(chains, key=_chain_key, default=())
+            if highs[j] <= lows[i] and (best_j is None or scores[j] > scores[best_j]):
+                best_j = j
+        base = scores[best_j] if best_j is not None else (0, 0.0)
+        scores.append((base[0] + own[0], base[1] + own[1]))
+        previous.append(best_j)
+    if not matched:
+        return ()
+    end: Optional[int] = max(range(len(matched)), key=lambda i: scores[i])
+    chain: list[SegmentEvidence] = []
+    while end is not None:
+        chain.append(matched[end])
+        end = previous[end]
+    return tuple(reversed(chain))
 
 
 def _unknown(recording_file: str, reason: str) -> RecordingEvidence:
@@ -110,8 +127,9 @@ def build_evidence(
     if not best:
         return _unknown(recording_file, "no matched words")
 
-    total = sum(len(s.matched_words) for s in segments)
-    share = _chain_key(best)[0] / total
+    anchored = tuple(sorted({w for s in best for w in s.matched_words}))
+    total = len({w for s in segments for w in s.matched_words})
+    share = len(anchored) / total
     if share < settings.min_dominance:
         return _unknown(
             recording_file,
@@ -119,7 +137,6 @@ def build_evidence(
             f"< {settings.min_dominance:.3f}",
         )
 
-    anchored = tuple(sorted(w for s in best for w in s.matched_words))
     in_best = {s.segment_id for s in best}
     ignored = tuple(
         s.segment_id
