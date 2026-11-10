@@ -18,6 +18,15 @@ actually matched. ``start + word_count - 1`` (the fallback, used only when a
 candidate has no evidence) only assumes the segment's length: for 262
 ("I can be bold.", 4 words, 1 matching word) it produced the 4-word sentence
 269-272 and placed the fragment on text it does not contain (D2).
+
+Recording order (``order_ranks``) is NOT cosmetic. It comes from the audio
+files' creation times, then the natural name. chain_timeline uses it as the
+processing-order tie-break when two recordings share a first script word,
+so it chooses the root and the reference take that later takes align to.
+Measured on the real data: ranking by name instead of creation time changes
+99 of 134 starts (median 0.44 s, at most 2.05 s) and the timeline end from
+1497.483 s to 1499.446 s. Copying RECORDINGS/ (which can reset creation times) can
+therefore move takes. tests/test_chain_runner.py verifies the effect exists.
 """
 from __future__ import annotations
 
@@ -94,7 +103,11 @@ def natural_name_key(name: str) -> tuple:
 def order_ranks(
     recording_files: Iterable[str], creation_times: Mapping[str, float]
 ) -> dict[str, int]:
-    """Rank 0..n-1 by (creation time, missing = 0.0; natural name; bare name)."""
+    """Rank 0..n-1 by (creation time, missing = 0.0; natural name; bare name).
+
+    The rank decides processing order among recordings with the same first
+    script word, so it affects take positions (module docstring).
+    """
     ordered = sorted(
         recording_files,
         key=lambda n: (creation_times.get(n, 0.0), natural_name_key(n), bare_name(n), n),
@@ -185,6 +198,12 @@ def build_chain_inputs(
     anchors: Mapping[str, Sequence[Anchor]],
     ranks: Mapping[str, int],
 ) -> tuple[ChainInput, ...]:
+    """One ChainInput per recording, in the given order.
+
+    ``evidence`` and ``ranks`` must have an entry for every recording (KeyError
+    otherwise); a recording without anchors gets none. The rank becomes
+    ``order_key``; speech start/end come from ``speech_interval``.
+    """
     inputs: list[ChainInput] = []
     for recording in recordings:
         name = recording.recording_file
@@ -298,3 +317,62 @@ def parse_previous_run(data: object, source: str) -> dict[str, float]:
             )
         starts[name] = float(value)
     return starts
+
+
+# ------------------------------------------------------------------ run notes
+
+FALLBACK_TOLERANCE = 0.001
+ORDER_NOTE = (
+    "Positions of takes depend on the recording order, which comes from the "
+    "audio files' creation time (then the file name); copying RECORDINGS can "
+    "change creation times and so move takes."
+)
+FALLBACK_LABEL = "possibly fallback duration (ffprobe failed?)"
+
+
+def _fallback_end(recording: Recording) -> float:
+    """What engine/recording_loader uses as duration when ffprobe fails."""
+    ends = [w.end for s in recording.segments for w in s.words if w.end is not None]
+    if ends:
+        return max(ends)
+    return max((s.end for s in recording.segments), default=0.0)
+
+
+def possible_fallback_durations(recordings: Sequence[Recording]) -> tuple[str, ...]:
+    """Bare names whose duration equals the loader's fallback (last word end).
+
+    A probed file normally runs past its last word (breath, silence), so an
+    exact match suggests ffprobe failed and the clip would be cut short (D1).
+    """
+    return tuple(
+        bare_name(r.recording_file)
+        for r in recordings
+        if abs(r.duration - _fallback_end(r)) <= FALLBACK_TOLERANCE
+    )
+
+
+def check_decision_ranges(decisions: Mapping[str, Decision], word_count: int) -> None:
+    """Every decided word must be a master word, 0..word_count-1 (ValueError)."""
+    allowed = f"0..{word_count - 1}"
+    for name, decision in decisions.items():
+        for key in ("first_word", "last_word"):
+            value = getattr(decision, key)
+            if value is not None and not 0 <= value < word_count:
+                raise ValueError(
+                    f"decision for {name!r}: {key} {value} is outside the master "
+                    f"script (allowed {allowed})"
+                )
+
+
+def build_notes(
+    fallback_names: Sequence[str], unknown_previous: Sequence[str]
+) -> tuple[str, ...]:
+    """Lines for the runner's NOTES block (and the console)."""
+    count = f"{FALLBACK_LABEL}: {len(fallback_names)}"
+    notes = [ORDER_NOTE, count + (f": {', '.join(fallback_names)}" if fallback_names else "")]
+    if unknown_previous:
+        notes.append(
+            "previous-run names that are not current recordings (kept, reported "
+            f"as removed): {', '.join(unknown_previous)}"
+        )
+    return tuple(notes)

@@ -16,9 +16,12 @@ from utils.chain_assembly import (
     bare_to_full_map,
     build_all_evidence,
     build_chain_inputs,
+    build_notes,
     build_segment_evidence,
     candidate_span,
     chain_starts,
+    check_decision_ranges,
+    possible_fallback_durations,
     clip_metadata,
     confidence_by_recording,
     matched_master_words,
@@ -299,3 +302,48 @@ def test_parse_previous_run_accepts_numbers():
 def test_parse_previous_run_rejects_bad_values(data):
     with pytest.raises(ValueError, match="prev.json"):
         parse_previous_run(data, "prev.json")
+
+
+# ---------------------------------------------------------------- fix round 1
+
+
+def test_fallback_duration_flagged_when_equal_to_last_word_end():
+    fallback = Recording(A, [segment(1, [word(0.5, 1.0), word(2.0, 7.25)])], 7.25)
+    probed = Recording(B, [segment(2, [word(0.5, 7.25)])], 8.9)
+    near = Recording("R/c.m4a", [segment(3, [word(0.5, 4.0)])], 4.0005)
+    assert possible_fallback_durations([fallback, probed, near]) == (
+        "New Recording 1.m4a", "c.m4a")
+
+
+def test_fallback_duration_without_timed_words_uses_segment_end():
+    rec = Recording(A, [RecordingSegment(1, A, 0.0, 3.5, "", [word(None, None)], None)], 3.5)
+    assert possible_fallback_durations([rec]) == ("New Recording 1.m4a",)
+
+
+def test_check_decision_ranges_accepts_in_range_and_unknown():
+    check_decision_ranges({
+        "a.m4a": Decision(KIND_POSITION, 0, 2929), "b.m4a": Decision(KIND_UNKNOWN),
+    }, 2930)
+
+
+@pytest.mark.parametrize("decision", [
+    Decision(KIND_POSITION, 99999, 99999), Decision(KIND_POSITION, 5, 2930),
+    Decision(KIND_POSITION, 2930, None),
+])
+def test_check_decision_ranges_rejects_words_past_the_script(decision):
+    with pytest.raises(ValueError, match=r"'a\.m4a'.*0\.\.2929"):
+        check_decision_ranges({"a.m4a": decision}, 2930)
+
+
+def test_build_notes_lists_order_fallback_and_unknown_previous():
+    notes = build_notes(("x.m4a", "y.m4a"), ("ghost.m4a",))
+    text = "\n".join(notes)
+    assert "creation time" in text and "copying RECORDINGS" in text
+    assert "possibly fallback duration (ffprobe failed?): 2: x.m4a, y.m4a" in text
+    assert "ghost.m4a" in text
+
+
+def test_build_notes_always_states_fallback_count():
+    text = "\n".join(build_notes((), ()))
+    assert "possibly fallback duration (ffprobe failed?): 0" in text
+    assert "previous-run" not in text

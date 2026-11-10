@@ -346,3 +346,160 @@ def test_spec_262_lists_tied_candidates(first_run):
     _, _, outputs = first_run
     entries = {_short(e.recording_file): e for e in outputs.result.unknown_entries}
     assert len(entries["262"].candidates) >= 2
+
+
+# ------------------------------------------------------------ fix round 1
+
+
+def _fake_outputs(tag: str):
+    from types import SimpleNamespace
+    timeline = otio.schema.Timeline(name=tag)
+    return SimpleNamespace(
+        otio_result=SimpleNamespace(otio_timeline=timeline),
+        report_text=f"report {tag}\n", starts={"a.m4a": 1.0},
+    )
+
+
+def _seed_old_files(opts) -> dict:
+    old = {}
+    for key, path in rct.output_paths(opts).items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"old {key}", encoding="utf-8")
+        old[path] = path.read_bytes()
+    return old
+
+
+def _temps(tmp: Path) -> list[Path]:
+    return [p for p in tmp.rglob("*") if p.name.endswith(".tmp")]
+
+
+def test_write_success_leaves_no_temp_files(tmp_path):
+    opts = rct.parse_args(_argv(tmp_path, "--format", "both"))
+    old = _seed_old_files(opts)
+    rct.write_outputs(_fake_outputs("new"), opts)
+    assert _temps(tmp_path) == []
+    paths = rct.output_paths(opts)
+    assert all(paths[k].read_bytes() != old[paths[k]] for k in paths)
+    assert paths["report"].read_text(encoding="utf-8") == "report new\n"
+    assert json.loads(paths["starts"].read_text(encoding="utf-8")) == {"a.m4a": 1.0}
+    assert otio.adapters.read_from_file(str(paths["otio"])).name == "new"
+
+
+def test_failure_in_second_write_changes_nothing(tmp_path, monkeypatch):
+    opts = rct.parse_args(_argv(tmp_path, "--format", "both"))
+    old = _seed_old_files(opts)
+
+    def boom(*_args, **_kwargs):
+        raise OSError("disk full (injected)")
+
+    monkeypatch.setattr(rct, "write_xmeml", boom)
+    with pytest.raises(OSError, match="injected"):
+        rct.write_outputs(_fake_outputs("new"), opts)
+    assert {p: p.read_bytes() for p in old} == old
+    assert _temps(tmp_path) == []
+
+
+def test_failing_replace_cleans_remaining_temps(tmp_path, monkeypatch):
+    opts = rct.parse_args(_argv(tmp_path, "--format", "both"))
+    _seed_old_files(opts)
+    real_replace = os.replace
+    calls = []
+
+    def flaky(src, dst):
+        calls.append(src)
+        if len(calls) == 2:
+            raise OSError("replace failed (injected)")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(rct.os, "replace", flaky)
+    with pytest.raises(OSError, match="injected"):
+        rct.write_outputs(_fake_outputs("new"), opts)
+    assert _temps(tmp_path) == []
+
+
+def test_run_reports_os_error_without_traceback(tmp_path, monkeypatch, capsys):
+    def denied(*_args, **_kwargs):
+        raise PermissionError("access denied (injected)")
+
+    monkeypatch.setattr(rct, "execute", denied)
+    assert rct.run(_argv(tmp_path)) == 1
+    err = capsys.readouterr().err
+    assert "access denied (injected)" in err and "Traceback" not in err
+
+
+def test_report_starts_with_notes_block(first_run):
+    tmp, _, outputs = first_run
+    text = (_dirs(tmp)[1] / "chain_report.txt").read_text(encoding="utf-8")
+    assert text.startswith("NOTES\n")
+    notes = text.split("\n\n", 1)[0]
+    assert "creation time" in notes and "copying RECORDINGS" in notes
+    assert "possibly fallback duration (ffprobe failed?): 0" in notes
+    assert "CHAIN TIMELINE REVIEW REPORT" in text.split("\n\n", 1)[1]
+    assert "possibly fallback duration" in text.split("EXPORT", 1)[1]
+
+
+def test_order_by_creation_time_changes_take_positions(data, first_run, at_root):
+    import dataclasses
+    _, _, by_ctime = first_run
+    name_order = dataclasses.replace(
+        data, creation_times={n: 0.0 for n in data.creation_times})
+    by_name = rct.build_outputs(rct.parse_args([]), name_order)
+    differing = [n for n, s in by_ctime.starts.items() if by_name.starts[n] != s]
+    assert differing, "creation-time order is documented to affect positions"
+
+
+@pytest.mark.parametrize("entry", [
+    '{"first_word": 99999}', '{"first_word": 100, "last_word": 2930}',
+])
+def test_decision_word_outside_script_fails_before_writing(
+        data, tmp_path, at_root, capsys, entry):
+    bad = tmp_path / "decisions.json"
+    bad.write_text('{"New Recording 245.m4a": %s}' % entry, encoding="utf-8")
+    code = rct.run(_argv(tmp_path, "--decisions", str(bad)), data=data)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "New Recording 245.m4a" in err and "0..2929" in err
+    assert _written(tmp_path) == []
+
+
+@pytest.mark.parametrize("content", ['{"New Recording 245.m4a": "maybe"}', "{broken"])
+def test_decisions_error_names_file_once(data, tmp_path, at_root, capsys, content):
+    bad = tmp_path / "decisions.json"
+    bad.write_text(content, encoding="utf-8")
+    assert rct.run(_argv(tmp_path, "--decisions", str(bad)), data=data) == 1
+    assert capsys.readouterr().err.count(str(bad)) == 1
+
+
+@pytest.mark.parametrize("flag", ["--decisions", "--previous-run"])
+def test_directory_as_input_file_is_a_clean_error(data, tmp_path, at_root, capsys, flag):
+    folder = tmp_path / "a_folder"
+    folder.mkdir()
+    code = rct.run(_argv(tmp_path, flag, str(folder)), data=data)
+    err = capsys.readouterr().err
+    assert code == 1 and "a_folder" in err and "Traceback" not in err
+    assert _written(tmp_path) == []
+
+
+def test_unknown_previous_run_names_are_kept_and_listed(data, tmp_path, at_root, capsys):
+    prev = tmp_path / "prev.json"
+    prev.write_text('{"Ghost Recording.m4a": 3.0, "New Recording 245.m4a": 0.0}',
+                    encoding="utf-8")
+    assert rct.run(_argv(tmp_path, "--previous-run", str(prev)), data=data) == 0
+    out = capsys.readouterr().out
+    assert "Ghost Recording.m4a" in out
+    report = (_dirs(tmp_path)[1] / "chain_report.txt").read_text(encoding="utf-8")
+    assert "Ghost Recording.m4a" in report.split("\n\n", 1)[0]
+    assert "Ghost Recording.m4a: removed (was at 3.000)" in report
+
+
+def test_fallback_like_duration_is_reported(data, at_root):
+    import dataclasses
+    target = data.recordings[0]
+    last_end = max(w.end for s in target.segments for w in s.words if w.end is not None)
+    shortened = dataclasses.replace(target, duration=last_end)
+    injected = dataclasses.replace(data, recordings=(shortened, *data.recordings[1:]))
+    outputs = rct.build_outputs(rct.parse_args([]), injected)
+    bare = Path(target.recording_file.replace("\\", "/")).name
+    notes = outputs.report_text.split("\n\n", 1)[0]
+    assert f"possibly fallback duration (ffprobe failed?): 1: {bare}" in notes
+    assert "possibly fallback duration (ffprobe failed?): 1 (see NOTES)" in outputs.report_text

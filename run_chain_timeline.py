@@ -24,6 +24,18 @@ Outputs:
 Never writes Exports/Master_Aligned_Audio*. Decisions live in the pure
 engine modules; the pure assembly glue is utils/chain_assembly.py. This file
 only loads, validates, calls them in order, and writes.
+
+Writes are all-or-nothing per run: every output goes to "<name>.tmp" in its
+own directory first, and only when all temps are written are they moved into
+place with os.replace. On failure the temps are removed and earlier outputs
+stay as they were (an os.replace failing midway can still leave the files
+moved so far; the remaining temps are removed).
+
+Recording order matters: it comes from the audio files' creation times, and
+it decides which take is the alignment reference. It therefore changes take
+positions (see utils/chain_assembly.py). The report's NOTES block says so,
+and also counts recordings whose duration looks like the loader's ffprobe
+fallback (last word end), which would export a clip shorter than its file.
 """
 from __future__ import annotations
 
@@ -36,11 +48,13 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from engine.chain_report import format_report, likely_best_take
 from engine.chain_timeline import ChainResult, ChainSettings, build_chain_timeline
-from engine.otio_export import build_otio_timeline_result, write_otio, write_xmeml
+import opentimelineio as otio
+
+from engine.otio_export import build_otio_timeline_result, write_xmeml
 from engine.recording_evidence import RecordingEvidence, SegmentEvidence
 from engine.recording_loader import load_all_recordings
 from engine.timeline_export import build_export_plan
@@ -94,6 +108,7 @@ class LoadedData:
     sentence_ranges: tuple[tuple[int, int], ...]
     anchors: dict[str, tuple]
     creation_times: dict[str, float]
+    master_word_count: int
 
 
 @dataclass(frozen=True)
@@ -104,6 +119,7 @@ class ChainOutputs:
     otio_result: OtioBuildResult
     report_text: str
     starts: dict[str, float]
+    notes: tuple[str, ...] = ()
 
 
 # ------------------------------------------------------------------ arguments
@@ -179,11 +195,14 @@ def validate_inputs() -> None:
         )
 
 
-def load_sentence_ranges(path: Path = MASTER_DATABASE_PATH) -> tuple[tuple[int, int], ...]:
-    """MasterDatabase.sentence_ranges (list of (first, last) word pairs)."""
+def load_master_facts(
+    path: Path = MASTER_DATABASE_PATH,
+) -> tuple[tuple[tuple[int, int], ...], int]:
+    """(MasterDatabase.sentence_ranges as (first, last) pairs, word_count)."""
     with open(path, "rb") as handle:
         database = pickle.load(handle)
-    return tuple((int(a), int(b)) for a, b in database.sentence_ranges)
+    ranges = tuple((int(a), int(b)) for a, b in database.sentence_ranges)
+    return ranges, int(database.word_count)
 
 
 def _creation_time(recording_file: str) -> float:
@@ -205,13 +224,15 @@ def load_data() -> LoadedData:
     }
     anchors = {i.recording.recording_file: tuple(i.anchors)
                for i in build_inputs(list(recordings), {})}
+    sentence_ranges, word_count = load_master_facts()
     return LoadedData(
         recordings=recordings,
         segments=segments,
-        sentence_ranges=load_sentence_ranges(),
+        sentence_ranges=sentence_ranges,
         anchors=anchors,
         creation_times={r.recording_file: _creation_time(r.recording_file)
                         for r in recordings},
+        master_word_count=word_count,
     )
 
 
@@ -221,6 +242,8 @@ def load_previous_run(path: Path) -> dict[str, float]:
         text = Path(path).read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         raise FileNotFoundError(f"previous-run file not found: {path}") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"previous-run file {path} could not be read: {exc}") from exc
 
     def reject_constant(name: str) -> float:
         raise ValueError(f"previous-run file {path}: {name} is not a number")
@@ -232,28 +255,48 @@ def load_previous_run(path: Path) -> dict[str, float]:
     return ca.parse_previous_run(data, str(path))
 
 
+def _load_decision_file(path: Path, table: dict[str, str]) -> dict[str, Decision]:
+    """load_decisions with errors that name the file exactly once."""
+    try:
+        return load_decisions(path, set(table))
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ValueError(f"decisions file {path} could not be read: {exc}") from exc
+    except ValueError as exc:
+        if str(path) in str(exc):
+            raise
+        raise ValueError(f"decisions file {path}: {exc}") from exc
+
+
 def _human_inputs(
-    options: RunOptions, table: dict[str, str]
-) -> tuple[dict[str, Decision], Optional[dict[str, float]]]:
-    """Decisions and previous starts translated to full names (fail early)."""
+    options: RunOptions, table: dict[str, str], word_count: int
+) -> tuple[dict[str, Decision], Optional[dict[str, float]], tuple[str, ...]]:
+    """(decisions, previous starts) in full names, plus unknown previous names.
+
+    Everything is validated here, before anything is written.
+    """
     decisions: dict[str, Decision] = {}
     if options.decisions is not None:
+        loaded = _load_decision_file(options.decisions, table)
         try:
-            loaded = load_decisions(options.decisions, set(table))
+            ca.check_decision_ranges(loaded, word_count)
         except ValueError as exc:
             raise ValueError(f"decisions file {options.decisions}: {exc}") from exc
         decisions = ca.to_full_keys(loaded, table)
-    previous = None
+    previous, unknown = None, ()
     if options.previous_run is not None:
-        previous = ca.to_full_keys(load_previous_run(options.previous_run), table)
-    return decisions, previous
+        bare = load_previous_run(options.previous_run)
+        unknown = tuple(sorted(n for n in bare if n not in table))
+        previous = ca.to_full_keys(bare, table)
+    return decisions, previous, unknown
 
 
 # ------------------------------------------------------------------ building
 
 
 def _export_lines(plan: MultitrackTimelinePlan, otio_result: OtioBuildResult,
-                  options: RunOptions) -> list[str]:
+                  options: RunOptions, fallback_count: int) -> list[str]:
     lines = ["", "EXPORT",
              f"  timeline end: {plan.timeline_end:.3f} s",
              f"  tracks: {len(plan.tracks)}"]
@@ -261,15 +304,20 @@ def _export_lines(plan: MultitrackTimelinePlan, otio_result: OtioBuildResult,
     lines += [f"  clips written: {otio_result.clips_written}",
               f"  clips skipped: {otio_result.clips_skipped}",
               f"  missing media: {', '.join(otio_result.missing_media) or 'none'}",
+              f"  {ca.FALLBACK_LABEL}: {fallback_count} (see NOTES)",
               f"  fps: {options.fps:g}",
               f"  markers: {'on' if options.markers else 'off'}"]
     return lines
 
 
+def _notes_block(notes: Sequence[str]) -> str:
+    return "NOTES\n" + "".join(f"  {line}\n" for line in notes) + "\n"
+
+
 def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
     """Everything up to (not including) writing files."""
     table = ca.bare_to_full_map(r.recording_file for r in data.recordings)
-    decisions, previous = _human_inputs(options, table)
+    decisions, previous, unknown = _human_inputs(options, table, data.master_word_count)
     names = [r.recording_file for r in data.recordings]
     evidence = ca.build_all_evidence(names, data.segments, data.sentence_ranges, decisions)
     ranks = ca.order_ranks(names, data.creation_times)
@@ -285,31 +333,70 @@ def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
         markers=result.breaks if options.markers else (),
         clip_metadata=ca.clip_metadata(result, evidence, best),
     )
-    report = format_report(result, ordered, previous_starts=previous, best_takes=best)
-    report += "\n".join(_export_lines(plan, otio_result, options)) + "\n"
+    fallback = ca.possible_fallback_durations(data.recordings)
+    notes = ca.build_notes(fallback, unknown)
+    report = _notes_block(notes)
+    report += format_report(result, ordered, previous_starts=previous, best_takes=best)
+    report += "\n".join(_export_lines(plan, otio_result, options, len(fallback))) + "\n"
     return ChainOutputs(result, evidence, plan, otio_result, report,
-                        ca.chain_starts(result))
+                        ca.chain_starts(result), notes)
 
 
 # ------------------------------------------------------------------ writing
 
+OTIO_ADAPTER = "otio_json"  # what write_otio picks for ".otio"; temps end in ".tmp"
+TEMP_SUFFIX = ".tmp"
 
-def write_outputs(outputs: ChainOutputs, options: RunOptions) -> dict[str, Path]:
+
+def _write_jobs(outputs: ChainOutputs, options: RunOptions) -> list[tuple[Path, Callable]]:
+    """(final path, writer taking the path to write) for every output."""
     paths = output_paths(options)
     timeline = outputs.otio_result.otio_timeline
+    starts_text = json.dumps(outputs.starts, indent=2, sort_keys=True) + "\n"
+    jobs: list[tuple[Path, Callable]] = []
     if "otio" in paths:
-        write_otio(timeline, str(paths["otio"]))
+        jobs.append((paths["otio"], lambda p: otio.adapters.write_to_file(
+            timeline, str(p), adapter_name=OTIO_ADAPTER)))
     if "xmeml" in paths:
-        write_xmeml(timeline, str(paths["xmeml"]))
-    paths["report"].parent.mkdir(parents=True, exist_ok=True)
-    paths["report"].write_text(outputs.report_text, encoding="utf-8")
-    paths["starts"].write_text(
-        json.dumps(outputs.starts, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return paths
+        jobs.append((paths["xmeml"], lambda p: write_xmeml(timeline, str(p))))
+    jobs.append((paths["report"],
+                 lambda p: p.write_text(outputs.report_text, encoding="utf-8")))
+    jobs.append((paths["starts"], lambda p: p.write_text(starts_text, encoding="utf-8")))
+    return jobs
+
+
+def _remove_quietly(paths: Sequence[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # cleanup only; the caller re-raises the original error
+
+
+def write_outputs(outputs: ChainOutputs, options: RunOptions) -> dict[str, Path]:
+    """Write all outputs to temps, then move them all into place (module doc)."""
+    jobs = _write_jobs(outputs, options)
+    temps: list[Path] = []
+    try:
+        for final, write in jobs:
+            final.parent.mkdir(parents=True, exist_ok=True)
+            temp = final.with_name(final.name + TEMP_SUFFIX)
+            temps.append(temp)
+            write(temp)
+        for (final, _), temp in zip(jobs, temps):
+            os.replace(temp, final)
+    except BaseException:
+        _remove_quietly(temps)
+        raise
+    return output_paths(options)
 
 
 def execute(options: RunOptions, data: Optional[LoadedData] = None) -> ChainOutputs:
-    """Load (unless given), build, then write. Nothing is written on failure."""
+    """Load (unless given), build, then write.
+
+    A failure while loading or building writes nothing. A failure while
+    writing leaves the previous outputs in place and removes the temps.
+    """
     loaded = data if data is not None else load_data()
     outputs = build_outputs(options, loaded)
     write_outputs(outputs, options)
@@ -321,6 +408,8 @@ def _summary(outputs: ChainOutputs, options: RunOptions, seconds: float) -> None
     print(f"  Placed {len(result.clips)}, unknown {len(result.unknown_clips)}, "
           f"breaks {len(result.breaks)}, warnings {len(result.warnings)}.")
     print(f"  Tracks {len(plan.tracks)}, timeline end {plan.timeline_end:.3f} s.")
+    for note in outputs.notes:
+        print(f"  NOTE: {note}")
     for path in output_paths(options).values():
         print(f"  Wrote {path}")
     print(f"  Done in {seconds:.1f} s.")
@@ -336,7 +425,7 @@ def run(argv: Optional[Sequence[str]] = None,
     print("=" * 80 + "\nCHAIN TIMELINE PIPELINE\n" + "=" * 80)
     try:
         outputs = execute(options, data)
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"\nCHAIN TIMELINE FAILED\n{type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILED
     _summary(outputs, options, time.perf_counter() - began)
