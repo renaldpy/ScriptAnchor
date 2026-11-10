@@ -1,4 +1,5 @@
 """Tests for engine.recording_evidence (regions, D20). Self-contained fixtures."""
+from utils.decisions_file import Decision
 from engine.recording_evidence import (
     CandidateSpan,
     DEFAULT_MIN_DOMINANCE,
@@ -240,3 +241,83 @@ def test_placed_fragment_may_have_no_anchored_words():
     result = build_evidence("r.m4a", segs, [], EvidenceSettings())
     assert result.status == "placed"
     assert result.anchored_words == ()
+
+
+# --- Decisions-file override (D25) ----------------------------------------
+
+def test_override_position_places_recording():
+    segs = [seg(1, 10, 19)]
+    result = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("position", 12, 15)
+    )
+    assert result.status == "placed"
+    assert (result.first_word, result.last_word) == (12, 15)
+    assert result.anchored_words == (12, 13, 14, 15)
+    assert result.ignored_segments == ()
+    assert result.candidates == ()
+    assert result.reason == "decision file: position chosen by a person"
+
+
+def test_override_unknown_forces_unknown():
+    segs = [seg(1, 10, 19)]
+    result = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("unknown")
+    )
+    assert result.status == "unknown"
+    assert result.first_word is None and result.last_word is None
+    assert result.anchored_words == () and result.ignored_segments == ()
+    assert result.reason == "decision file: marked unknown"
+
+
+def test_override_beats_a_tied_fragment():
+    candidates = [cand(20, 22, 0.7), cand(50, 52, 0.7)]
+    segs = [frag(1, (21, 51), candidates)]
+    assert build_evidence("r.m4a", segs, [], EvidenceSettings()).status == "unknown"
+    result = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("position", 50, 52)
+    )
+    assert result.status == "placed"
+    assert (result.first_word, result.last_word) == (50, 52)
+    assert result.anchored_words == (51,)
+    assert result.candidates == ()
+
+
+def test_override_beats_the_region_logic():
+    segs = [seg(1, 100, 109), seg(2, 10, 19)]
+    assert build_evidence("r.m4a", segs, [], EvidenceSettings()).status == "unknown"
+    result = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("position", 10, 19)
+    )
+    assert result.status == "placed"
+    assert result.anchored_words == tuple(range(10, 20))
+    placed = [seg(1, 10, 19)]
+    moved = build_evidence(
+        "r.m4a", placed, [], EvidenceSettings(), Decision("position", 500, 505)
+    )
+    assert (moved.first_word, moved.last_word) == (500, 505)
+    assert moved.anchored_words == ()
+
+
+def test_override_position_anchors_only_matched_words_inside_span():
+    segs = [seg(1, 10, 12), seg(2, 40, 42)]
+    result = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("position", 11, 40)
+    )
+    assert result.anchored_words == (11, 12, 40)
+
+
+def test_override_unknown_keeps_automatic_candidates():
+    candidates = [cand(20, 22, 0.7), cand(50, 52, 0.7)]
+    segs = [frag(1, (21, 51), candidates)]
+    result = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("unknown")
+    )
+    assert result.status == "unknown"
+    assert result.candidates == (cand(20, 22, 0.7), cand(50, 52, 0.7))
+
+
+def test_override_none_leaves_behaviour_unchanged():
+    segs = [seg(1, 10, 19)]
+    assert build_evidence("r.m4a", segs, [], EvidenceSettings(), None) == build_evidence(
+        "r.m4a", segs, [], EvidenceSettings()
+    )

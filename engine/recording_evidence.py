@@ -1,9 +1,8 @@
 """Placement evidence for one recording (gap B, D17-D20).
 
 Pure module: plain data in, plain data out.  This step implements the
-region rule (D20) and fragment/tie handling (D17-D19).  The decisions file
-override (D25) is added later; ``override`` is accepted now so the call
-signature stays stable.
+region rule (D20), fragment/tie handling (D17-D19) and the decisions file
+override (D25): a ``Decision`` replaces the automatic result entirely.
 
 Fragments (D17-D19): a recording with 1..``short_fragment_words`` unique
 matched words skips the region logic and is placed from its candidates.  A
@@ -30,6 +29,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional, Sequence
+
+from utils.decisions_file import KIND_UNKNOWN, Decision
 
 STATUS_PLACED = "placed"
 STATUS_UNKNOWN = "unknown"
@@ -181,9 +182,44 @@ def build_evidence(
     segments: Sequence[SegmentEvidence],
     sentence_ranges: Sequence[tuple[int, int]],
     settings: EvidenceSettings,
-    override=None,
+    override: Optional[Decision] = None,
 ) -> RecordingEvidence:
     """Decide a recording's placement evidence from its segments."""
+    automatic = _automatic_evidence(recording_file, segments, sentence_ranges, settings)
+    if override is None:
+        return automatic
+    return _apply_override(recording_file, segments, automatic, override)
+
+
+def _apply_override(
+    recording_file: str,
+    segments: Sequence[SegmentEvidence],
+    automatic: RecordingEvidence,
+    override: Decision,
+) -> RecordingEvidence:
+    """A person's choice beats every automatic rule (D25)."""
+    if override.kind == KIND_UNKNOWN:
+        return RecordingEvidence(
+            recording_file, STATUS_UNKNOWN, None, None, (), (),
+            automatic.candidates, "decision file: marked unknown",
+        )
+    first = override.first_word
+    last = override.last_word if override.last_word is not None else first
+    anchored = tuple(sorted({
+        w for s in segments for w in s.matched_words if first <= w <= last
+    }))
+    return RecordingEvidence(
+        recording_file, STATUS_PLACED, first, last, anchored, (), (),
+        "decision file: position chosen by a person",
+    )
+
+
+def _automatic_evidence(
+    recording_file: str,
+    segments: Sequence[SegmentEvidence],
+    sentence_ranges: Sequence[tuple[int, int]],
+    settings: EvidenceSettings,
+) -> RecordingEvidence:
     unique_words = {w for s in segments for w in s.matched_words}
     if 1 <= len(unique_words) <= settings.short_fragment_words:
         candidates = _merge_candidates(segments)
