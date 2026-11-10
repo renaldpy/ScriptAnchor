@@ -17,7 +17,7 @@ Rules (see the phase 1 spec):
       all go on ONE extra track, after the last placed track.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from utils.models import AudioClipPlan, TimelineTrackPlan, MultitrackTimelinePlan
@@ -37,8 +37,20 @@ class _TrackState:
         self.last_end = clip.timeline_end
 
 
-def _placement_order(clip: AudioClipPlan) -> tuple[float, str]:
-    return (clip.timeline_start, clip.recording_file)
+def _placement_sorted(
+    clips: Sequence[AudioClipPlan],
+    order_key: Callable[[AudioClipPlan], object] | None,
+) -> list[AudioClipPlan]:
+    """
+    Clips in placement order: (timeline_start, recording_file), or
+    (timeline_start, order_key(clip), recording_file) when a key is given.
+    """
+    if order_key is None:
+        return sorted(clips, key=lambda c: (c.timeline_start, c.recording_file))
+    return sorted(
+        clips,
+        key=lambda c: (c.timeline_start, order_key(c), c.recording_file),
+    )
 
 
 def _lowest_free_track(
@@ -88,6 +100,7 @@ def _validate_no_overlap(tracks: list[TimelineTrackPlan]) -> None:
 def assign_tracks(
     placed: Sequence[AudioClipPlan],
     unmatched: Sequence[AudioClipPlan] = (),
+    order_key: Callable[[AudioClipPlan], object] | None = None,
 ) -> MultitrackTimelinePlan:
     """
     Lay placed recordings out across the lowest-numbered tracks where
@@ -95,18 +108,25 @@ def assign_tracks(
     them. Unmatched clips keep the timeline positions the planner gave
     them.
 
+    order_key, when given, is a TIE-BREAK after the start time: clips
+    with exactly equal timeline_start are placed in order_key order (the
+    first placed gets the lowest free track); the recording name still
+    breaks remaining ties. It applies to placed and unmatched clips
+    alike. Keys must be comparable with each other; comparison errors
+    are not caught. When None, the order is (timeline_start, name).
+
     Returns an empty MultitrackTimelinePlan (0.0/0.0, no tracks) when
     both inputs are empty.
     """
     tracks: list[_TrackState] = []
 
-    for clip in sorted(placed, key=_placement_order):
+    for clip in _placement_sorted(placed, order_key):
         _lowest_free_track(tracks, clip).accept(clip)
 
     if unmatched:
         extra = _TrackState(track_index=len(tracks))
         tracks.append(extra)
-        for clip in sorted(unmatched, key=_placement_order):
+        for clip in _placement_sorted(unmatched, order_key):
             extra.accept(clip)
 
     track_plans = _plan_tracks(tracks)
