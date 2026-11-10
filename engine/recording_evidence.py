@@ -7,13 +7,13 @@ are accepted now so the call signature stays stable.
 
 Region rule: a region is a chain of segments (audio order) whose matched
 script words increase: each segment's lowest matched word is >= the previous
-chain segment's highest matched word.  Segments are not required to be adjacent,
-so a stray segment in the middle of a recording does not split the main
-region in two.  The chain with the most matched words (ties: highest
-word-weighted confidence) decides placement if its share of all matched words reaches
-``min_dominance``.  Every other segment that has matches is ignored for
-placement and listed in ``ignored_segments``.  Segments without matched words
-belong to no region and are not reported as ignored.
+chain segment's highest matched word.  Segments are not required to be
+adjacent, so a stray segment in the middle of a recording does not split the
+main region in two.  The chain with the most matched words (ties: highest
+word-weighted confidence) decides placement if its share of all matched
+words reaches ``min_dominance``.  Every other segment that has matches is
+ignored for placement and listed in ``ignored_segments``.  Segments without
+matched words belong to no region and are not reported as ignored.
 """
 from __future__ import annotations
 

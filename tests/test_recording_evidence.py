@@ -114,3 +114,18 @@ def test_shared_boundary_word_is_counted_once():
     result = build_evidence("r.m4a", segs, [], EvidenceSettings(min_dominance=1.0))
     assert result.status == "placed"
     assert result.anchored_words == tuple(range(10, 21))
+
+
+def test_tie_break_separates_word_weighted_from_plain_mean_and_total():
+    # Both regions hold 10 words and cannot chain (B is higher in the script
+    # but earlier in audio order).  Word-weighted: A = 9*0.4 + 1*1.0 = 4.6,
+    # B = 10*0.5 = 5.0, so B wins.  A plain mean of segment confidences
+    # (A 0.7 vs B 0.5) or a plain total (A 1.4 vs B 0.5) would pick A.
+    region_b = seg(1, 100, 109, 0.5)
+    region_a = [seg(2, 20, 28, 0.4), seg(3, 29, 29, 1.0)]
+    result = build_evidence(
+        "r.m4a", [region_b, *region_a], [], EvidenceSettings(min_dominance=0.5)
+    )
+    assert result.status == "placed"
+    assert (result.first_word, result.last_word) == (100, 109)
+    assert result.ignored_segments == (2, 3)
