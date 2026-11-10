@@ -89,7 +89,7 @@ class RuleScores:
 class _Placed:
     clip: ScoredClip
     facts: RecordingFacts
-    words: frozenset
+    words: frozenset[int]
 
     @property
     def has_speech(self) -> bool:
@@ -159,7 +159,7 @@ def _predecessor(b: _Placed, earlier: Sequence[_Placed]):
 def _join_on_time(b: _Placed, p: _Placed, s: RuleSettings) -> bool:
     if abs(b.clip.start - p.clip.end) <= s.join_tolerance:
         return True
-    if s.tighten_pause is None:
+    if s.tighten_pause is None or not (b.has_speech and p.has_speech):
         return False
     gap = (b.clip.start + b.facts.speech_start) - (
         p.clip.start + p.facts.speech_end)
@@ -168,11 +168,11 @@ def _join_on_time(b: _Placed, p: _Placed, s: RuleSettings) -> bool:
 
 def _count_joins(placed: Sequence[_Placed], s: RuleSettings) -> tuple:
     total = on_time = 0
-    for i, b in enumerate(placed):
-        earlier = placed[:i]
-        if not earlier or any(b.words & p.words for p in earlier):
-            continue
-        pred = _predecessor(b, earlier)
+    earlier: list = []
+    for b in placed:
+        shares = any(not b.words.isdisjoint(p.words) for p in earlier)
+        pred = _predecessor(b, earlier) if not shares else None
+        earlier.append(b)
         if pred is None:
             continue
         total += 1

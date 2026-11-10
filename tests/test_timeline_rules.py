@@ -61,12 +61,90 @@ def test_takes_aligned_within_tolerance():
 
 
 def test_take_alignment_uses_smallest_shared_word():
+    # Shared words 5 and 8; each side lists a non-shared or larger word first.
+    # Word 5 aligns (2.0 vs 2.0); the first anchor of either side would not.
     fx = {
-        "a": facts(5, 8, {5: 2.0, 8: 6.0}),
-        "b": facts(5, 8, {8: 9.0, 5: 2.0}),
+        "a": facts(5, 9, {9: 7.0, 8: 6.0, 5: 2.0}),
+        "b": facts(5, 8, {8: 9.0, 7: 1.0, 5: 2.0}),
     }
     r = score([clip("a", 0), clip("b", 0)], fx)
     assert (r.takes_total, r.takes_aligned) == (1, 1)
+
+
+def test_take_misaligned_on_smallest_word_even_if_larger_word_aligns():
+    fx = {
+        "a": facts(5, 9, {9: 7.0, 8: 6.0, 5: 2.0}),
+        "b": facts(5, 8, {8: 6.0, 7: 1.0, 5: 4.0}),
+    }
+    r = score([clip("a", 0), clip("b", 0)], fx)
+    assert (r.takes_total, r.takes_aligned) == (1, 0)
+
+
+def test_take_pairs_never_pair_a_clip_with_itself():
+    fx = {"a": facts(5, 9, {5: 0})}
+    assert score([clip("a", 0)], fx).takes_total == 0
+
+
+def test_speech_start_tie_is_deterministic_and_input_order_independent():
+    fx = {"a": facts(10, 12, {10: 0}), "b": facts(1, 3, {1: 0})}
+    r1 = score([clip("a", 0), clip("b", 0)], fx)
+    r2 = score([clip("b", 0), clip("a", 0)], fx)
+    assert r1 == r2
+    assert r1.script_order_breaks == 1  # a sorts first by name, b is before it
+
+
+def test_silent_clip_sorts_by_file_start():
+    # Silent "s" (speech_start=9) must sort at file start 0, before "t" at 5.
+    fx = {
+        "s": facts(10, 12, {10: 0}, ss=9.0, se=9.0),
+        "t": facts(1, 3, {1: 0}, ss=0.0, se=4.0),
+    }
+    assert score([clip("s", 0), clip("t", 5)], fx).script_order_breaks == 1
+    fx2 = {"s": facts(1, 3, {1: 0}, ss=9.0, se=9.0),
+           "t": facts(10, 12, {10: 0}, ss=0.0, se=4.0)}
+    assert score([clip("s", 0), clip("t", 5)], fx2).script_order_breaks == 0
+
+
+def test_recording_appearing_twice():
+    fx = {"a": facts(5, 9, {5: 2.0})}
+    clips = [clip("a", 0), clip("a", 0.2), clip("a", 50, 55)]
+    r = score_timeline(clips, fx, {"a", "b"})
+    assert (r.placed_or_listed, r.unaccounted) == (1, 1)
+    assert r.takes_total == 3 and r.takes_aligned == 1
+    assert r.whole_files is False  # the 5 s clip is trimmed
+    ok = score_timeline(clips[:2], fx, {"a"})
+    assert (ok.takes_total, ok.takes_aligned, ok.whole_files) == (1, 1, True)
+
+
+def test_speech_start_tie_with_shared_word_is_input_order_independent():
+    fx = {"a": facts(5, 9, {5: 0}), "b": facts(5, 9, {5: 0}),
+          "c": facts(20, 22, {20: 0})}
+    cl = [clip("c", 10), clip("b", 0), clip("a", 0)]
+    assert score(cl, fx) == score(list(reversed(cl)), fx)
+    assert score(cl, fx).takes_total == 1
+
+
+def test_tightened_join_not_applied_when_predecessor_silent():
+    fx = {
+        "p": facts(1, 5, {1: 0}, ss=8.0, se=8.0),
+        "b": facts(6, 10, {6: 1}, ss=1.0),
+    }
+    tight = RuleSettings(tighten_pause=0.5)
+    off = [clip("p", 0), clip("b", 7.5)]  # fake interval would match
+    assert score(off, fx, tight).joins_on_time == 0
+    butt = [clip("p", 0), clip("b", 10)]
+    r = score(butt, fx, tight)
+    assert (r.joins_total, r.joins_on_time) == (1, 1)
+
+
+def test_tightened_join_not_applied_when_join_clip_silent():
+    fx = {
+        "p": facts(1, 5, {1: 0}, se=8.0),
+        "b": facts(6, 10, {6: 1}, ss=1.0, se=1.0),
+    }
+    tight = RuleSettings(tighten_pause=0.5)
+    assert score([clip("p", 0), clip("b", 7.5)], fx, tight).joins_on_time == 0
+    assert score([clip("p", 0), clip("b", 10)], fx, tight).joins_on_time == 1
 
 
 def test_take_pair_is_not_join_or_break():
