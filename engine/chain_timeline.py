@@ -13,9 +13,8 @@ Rule implemented in this step (controller rulings, binding):
    it has no usable anchors (this includes a placed fragment whose
    ``anchored_words`` is empty: no anchors means no shared-word evidence, so
    it is never guessed, D2), or when its duration is not positive.  It is
-   also unknown when it must join but cannot (see 5).  Unknown clips get a PROVISIONAL
-   ``timeline_start`` of 0.0; a later step puts them after the last placed
-   clip (D16).  One warning per unknown recording.
+   also unknown when it must join but cannot (see 5).  One warning per
+   unknown recording (warning texts unchanged).
 3. Processing order is ``evidence.first_word``, then ``order_key``, then
    ``recording_file``.  The first usable recording in that order is the ROOT
    and starts at 0.0.
@@ -62,6 +61,15 @@ Rule implemented in this step (controller rulings, binding):
    without a spoken interval neither moves nor blocks.
 11. A break's time is the joined recording's FINAL start (after tightening
    and guard), then origin-shifted.  Later takes align against final starts.
+12. Unknown recordings last (D16): after the origin shift the first unknown
+   clip starts at the maximum ``timeline_end`` of the final placed clips (0.0
+   when none is placed); each next one starts where the previous ends (back
+   to back).  Order: ``order_key`` then ``recording_file`` (they have no script
+   position).  Starts are rounded to 3 decimals.  A duration <= 0 is clamped
+   to 0.0 (the clip still exists).  Unknown recordings never take part in
+   alignment, joins, guard or breaks.  ``unknown_entries`` parallels
+   ``unknown_clips`` and carries the reason text of the warning plus the tied
+   candidates of the evidence (D19).  Clips keep ``reason="unknown"``.
 """
 from __future__ import annotations
 
@@ -69,7 +77,11 @@ from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from engine.audio_clip_planner import PLACED_REASON, make_clip
-from engine.recording_evidence import STATUS_PLACED, RecordingEvidence
+from engine.recording_evidence import (
+    STATUS_PLACED,
+    CandidateSpan,
+    RecordingEvidence,
+)
 from engine.recording_placement import Anchor
 from utils.models import AudioClipPlan
 
@@ -104,11 +116,19 @@ class ChainSettings:
 
 
 @dataclass(frozen=True)
+class UnknownEntry:
+    recording_file: str
+    reason: str
+    candidates: tuple[CandidateSpan, ...]
+
+
+@dataclass(frozen=True)
 class ChainResult:
     clips: tuple[AudioClipPlan, ...]
     unknown_clips: tuple[AudioClipPlan, ...]
     breaks: tuple[TimelineBreak, ...]
     warnings: tuple[str, ...]
+    unknown_entries: tuple[UnknownEntry, ...] = ()
 
 
 def _usable_times(item: ChainInput) -> dict[int, float]:
@@ -152,14 +172,30 @@ def _align(
     return None
 
 
-def _unknown_clip(item: ChainInput) -> AudioClipPlan:
+def _unknown_clip(item: ChainInput, start: float) -> AudioClipPlan:
     ev = item.evidence
-    # Provisional start 0.0: a later step places unknown clips after the last
-    # placed clip (D16).
     return make_clip(
-        ev.recording_file, 0.0, item.duration, UNKNOWN_REASON, None,
+        ev.recording_file, start, max(item.duration, 0.0), UNKNOWN_REASON, None,
         ev.first_word, ev.last_word, item.transcript_file,
     )
+
+
+def _unknown_outputs(
+    unknown: Sequence[tuple[ChainInput, str]], first_start: float
+) -> tuple[tuple[AudioClipPlan, ...], tuple[UnknownEntry, ...]]:
+    """Unknown clips back to back from first_start, in (order_key, name) order."""
+    ordered = sorted(
+        unknown, key=lambda u: (u[0].order_key, u[0].evidence.recording_file))
+    clips: list[AudioClipPlan] = []
+    entries: list[UnknownEntry] = []
+    start = first_start
+    for item, reason in ordered:
+        clip = _unknown_clip(item, round(start, ROUND_DIGITS))
+        clips.append(clip)
+        entries.append(UnknownEntry(
+            item.evidence.recording_file, reason, item.evidence.candidates))
+        start = clip.timeline_end
+    return tuple(clips), tuple(entries)
 
 
 def _placed_clip(item: ChainInput, start: float) -> AudioClipPlan:
@@ -307,7 +343,7 @@ def build_chain_timeline(
     others: list[tuple[ChainInput, dict[int, float], float]] = []
     starts: dict[str, float] = {}
     raw_breaks: list[tuple[float, int, int]] = []
-    unknown: list[AudioClipPlan] = []
+    unknown: list[tuple[ChainInput, str]] = []
     warnings: list[str] = []
     for item in sorted(inputs, key=_order_key):
         name = item.evidence.recording_file
@@ -318,7 +354,7 @@ def build_chain_timeline(
             raw, is_take, pred, reason = _initial_start(
                 item, times, refs, placed_items, starts, pause)
         if reason is not None:
-            unknown.append(_unknown_clip(item))
+            unknown.append((item, reason))
             warnings.append(f"{name}: unknown, {reason}")
             continue
         start, avoided, capped = _guard(item, times, raw, others)
@@ -336,7 +372,7 @@ def _result(
     placed_items: Sequence[ChainInput],
     starts: dict[str, float],
     raw_breaks: Sequence[tuple[float, int, int]],
-    unknown: Sequence[AudioClipPlan],
+    unknown: Sequence[tuple[ChainInput, str]],
     warnings: Sequence[str],
 ) -> ChainResult:
     delta = _shift_delta(starts)
@@ -349,4 +385,7 @@ def _result(
         (TimelineBreak(round(t + delta, ROUND_DIGITS), f, l) for t, f, l in raw_breaks),
         key=lambda b: (b.timeline_time, b.first_missing_word),
     )
-    return ChainResult(tuple(clips), tuple(unknown), tuple(breaks), tuple(warnings))
+    last_end = max((c.timeline_end for c in clips), default=0.0)
+    unknown_clips, entries = _unknown_outputs(unknown, last_end)
+    return ChainResult(
+        tuple(clips), unknown_clips, tuple(breaks), tuple(warnings), entries)

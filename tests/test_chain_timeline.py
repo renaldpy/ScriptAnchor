@@ -530,3 +530,101 @@ def test_tightened_guard_is_deterministic_and_does_not_mutate():
     snapshot = list(inputs)
     assert build_chain_timeline(inputs, TIGHT) == build_chain_timeline(inputs, TIGHT)
     assert inputs == snapshot
+
+
+# ---- Task 8: unknown recordings last (D16) ----
+
+from engine.recording_evidence import CandidateSpan  # noqa: E402
+
+
+def unk(name, order=0.0, duration=10.0, candidates=(), status="unknown"):
+    ev = RecordingEvidence(
+        recording_file=name, status=status, first_word=None, last_word=None,
+        anchored_words=(), ignored_segments=(), candidates=tuple(candidates),
+        reason="tied",
+    )
+    return ChainInput(ev, (), duration, 0.0, duration, order, name + ".txt")
+
+
+def unknown_starts(result):
+    return [(c.recording_file, c.timeline_start) for c in result.unknown_clips]
+
+
+def test_unknown_start_after_last_placed_end():
+    a = rec("a.wav", {10: 0.1}, order=0)
+    b = rec("b.wav", {10: 0.7}, order=1, duration=4.0)  # negative shift of 0.6
+    result = build_chain_timeline([a, unk("u.wav"), b], SETTINGS)
+    last_end = max(c.timeline_end for c in result.clips)
+    assert last_end == 10.6
+    assert unknown_starts(result) == [("u.wav", last_end)]
+
+
+def test_unknown_are_back_to_back_in_recording_order():
+    a = rec("a.wav", {10: 1.0}, duration=5.0)
+    inputs = [unk("z.wav", 1, 2.0), unk("b.wav", 2, 3.0),
+              unk("a2.wav", 1, 4.0), a]
+    result = build_chain_timeline(inputs, SETTINGS)
+    assert unknown_starts(result) == [
+        ("a2.wav", 5.0), ("z.wav", 9.0), ("b.wav", 11.0)]
+
+
+def test_unknown_keep_reason_and_candidates():
+    tied = (CandidateSpan(3, 5, 0.9), CandidateSpan(8, 10, 0.9))
+    a = rec("a.wav", {10: 1.0})
+    result = build_chain_timeline(
+        [unk("t.wav", 2, candidates=tied), unk("n.wav", 1), a], SETTINGS)
+    assert [e.recording_file for e in result.unknown_entries] == [
+        c.recording_file for c in result.unknown_clips] == ["n.wav", "t.wav"]
+    entry = result.unknown_entries[1]
+    assert entry.candidates == tied
+    assert result.warnings[-1] == f"t.wav: unknown, {entry.reason}"
+    assert entry.reason == "evidence status is 'unknown'"
+    assert all(c.reason == "unknown" for c in result.unknown_clips)
+
+
+def test_all_unknown_input_starts_at_zero():
+    result = build_chain_timeline([unk("b.wav", 1, 2.0), unk("a.wav", 0, 3.0)],
+                                  SETTINGS)
+    assert result.clips == ()
+    assert unknown_starts(result) == [("a.wav", 0.0), ("b.wav", 3.0)]
+
+
+def test_no_input_gives_empty_result():
+    result = build_chain_timeline([], SETTINGS)
+    assert (result.clips, result.unknown_clips, result.unknown_entries) == ((), (), ())
+
+
+def test_zero_duration_unknown_is_clamped_and_does_not_break_chain():
+    inputs = [unk("a.wav", 0, 0.0), unk("b.wav", 1, -2.0), unk("c.wav", 2, 4.0)]
+    result = build_chain_timeline(inputs, SETTINGS)
+    assert unknown_starts(result) == [
+        ("a.wav", 0.0), ("b.wav", 0.0), ("c.wav", 0.0)]
+    assert [c.timeline_end for c in result.unknown_clips] == [0.0, 0.0, 4.0]
+
+
+def test_unknown_clips_never_overlap_each_other_or_placed():
+    a = rec("a.wav", {10: 1.0, 11: 2.0}, duration=7.0)
+    b = rec("b.wav", {10: 0.5}, order=1, duration=9.0)
+    result = build_chain_timeline(
+        [unk("u1.wav", 0, 3.0), a, unk("u2.wav", 1, 2.5), b], SETTINGS)
+    placed_end = max(c.timeline_end for c in result.clips)
+    assert all(c.timeline_start >= placed_end for c in result.unknown_clips)
+    u = result.unknown_clips
+    assert all(x.timeline_end <= y.timeline_start for x, y in zip(u, u[1:]))
+
+
+def test_unknown_order_independent_of_input_order():
+    items = [unk("c.wav", 1), unk("a.wav", 1), unk("b.wav", 0),
+             rec("p.wav", {10: 1.0})]
+    first = build_chain_timeline(items, SETTINGS)
+    second = build_chain_timeline(list(reversed(items)), SETTINGS)
+    assert first == second
+    assert [c.recording_file for c in first.unknown_clips] == [
+        "b.wav", "a.wav", "c.wav"]
+
+
+def test_unknown_placement_is_deterministic_and_does_not_mutate_inputs():
+    items = [unk("u.wav", 0, 2.0), rec("p.wav", {10: 1.0})]
+    snapshot = list(items)
+    assert build_chain_timeline(items, SETTINGS) == build_chain_timeline(items, SETTINGS)
+    assert items == snapshot
