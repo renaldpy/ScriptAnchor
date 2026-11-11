@@ -30,6 +30,7 @@ therefore move takes. tests/test_chain_runner.py verifies the effect exists.
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -328,9 +329,14 @@ ORDER_NOTE = (
     "change creation times and so move takes."
 )
 FALLBACK_LABEL = "possibly fallback duration (ffprobe failed?)"
+REPROBED_LABEL = "duration re-probed (ffprobe had failed once)"
+FALLBACK_FAILURE = (
+    "ffprobe failed or is unavailable; clips would be too short (whole-file rule)"
+)
+MAX_LISTED_NAMES = 10
 
 
-def _fallback_end(recording: Recording) -> float:
+def fallback_end(recording: Recording) -> float:
     """What engine/recording_loader uses as duration when ffprobe fails."""
     ends = [w.end for s in recording.segments for w in s.words if w.end is not None]
     if ends:
@@ -344,11 +350,13 @@ def possible_fallback_durations(recordings: Sequence[Recording]) -> tuple[str, .
     A probed file normally runs past its last word (breath, silence), so an
     exact match suggests ffprobe failed and the clip would be cut short (D1).
     """
-    return tuple(
-        bare_name(r.recording_file)
-        for r in recordings
-        if abs(r.duration - _fallback_end(r)) <= FALLBACK_TOLERANCE
-    )
+    return tuple(bare_name(r.recording_file) for r in recordings
+                 if has_fallback_duration(r))
+
+
+def has_fallback_duration(recording: Recording) -> bool:
+    """True when duration equals the loader's ffprobe fallback (last word end)."""
+    return abs(recording.duration - fallback_end(recording)) <= FALLBACK_TOLERANCE
 
 
 def check_decision_ranges(decisions: Mapping[str, Decision], word_count: int) -> None:
@@ -365,14 +373,46 @@ def check_decision_ranges(decisions: Mapping[str, Decision], word_count: int) ->
 
 
 def build_notes(
-    fallback_names: Sequence[str], unknown_previous: Sequence[str]
+    fallback_names: Sequence[str],
+    unknown_previous: Sequence[str],
+    reprobed: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Lines for the runner's NOTES block (and the console)."""
     count = f"{FALLBACK_LABEL}: {len(fallback_names)}"
     notes = [ORDER_NOTE, count + (f": {', '.join(fallback_names)}" if fallback_names else "")]
+    if reprobed:
+        notes.append(f"{REPROBED_LABEL}: {', '.join(reprobed)}")
     if unknown_previous:
         notes.append(
             "previous-run names that are not current recordings (kept, reported "
             f"as removed): {', '.join(unknown_previous)}"
         )
     return tuple(notes)
+
+
+def with_durations(
+    recordings: Sequence[Recording], durations: Mapping[str, float]
+) -> tuple[Recording, ...]:
+    """Copies of recordings with the given durations (full names); others unchanged."""
+    return tuple(
+        dataclasses.replace(r, duration=durations[r.recording_file])
+        if r.recording_file in durations else r
+        for r in recordings
+    )
+
+
+def _listed(names: Sequence[str]) -> str:
+    shown = ", ".join(names[:MAX_LISTED_NAMES])
+    extra = len(names) - MAX_LISTED_NAMES
+    return shown + (f", and {extra} more" if extra > 0 else "")
+
+
+def fallback_failure_message(names: Sequence[str], total: int) -> str:
+    """Error text when re-probing could not fix fallback durations (D1)."""
+    if len(names) == total:
+        scope = (f"all {total} recordings are affected; check that ffprobe is "
+                 f"installed and on PATH")
+    else:
+        scope = f"{len(names)} of {total} recordings are affected"
+    return (f"{FALLBACK_FAILURE}: {scope}: {_listed(list(names))}. "
+            f"Re-run with --allow-fallback-durations to export them anyway.")

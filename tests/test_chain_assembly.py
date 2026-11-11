@@ -21,6 +21,7 @@ from utils.chain_assembly import (
     candidate_span,
     chain_starts,
     check_decision_ranges,
+    fallback_failure_message,
     possible_fallback_durations,
     clip_metadata,
     confidence_by_recording,
@@ -30,6 +31,7 @@ from utils.chain_assembly import (
     parse_previous_run,
     speech_interval,
     to_full_keys,
+    with_durations,
 )
 from utils.models import (
     KIND_POSITION,
@@ -347,3 +349,36 @@ def test_build_notes_always_states_fallback_count():
     text = "\n".join(build_notes((), ()))
     assert "possibly fallback duration (ffprobe failed?): 0" in text
     assert "previous-run" not in text
+
+
+# ---------------------------------------------------------------- fix round 2
+
+
+def test_with_durations_replaces_only_given_recordings():
+    a = Recording(A, [segment(1, [word(0.0, 1.0)])], 1.0)
+    b = Recording(B, [], 5.0)
+    out = with_durations((a, b), {A: 3.5})
+    assert [r.duration for r in out] == [3.5, 5.0]
+    assert out[0].segments is a.segments and out[1] is b
+    assert a.duration == 1.0  # input not mutated
+
+
+def test_fallback_failure_message_lists_names():
+    text = fallback_failure_message(["x.m4a", "y.m4a"], 134)
+    assert "ffprobe failed or is unavailable; clips would be too short (whole-file rule)" in text
+    assert "x.m4a, y.m4a" in text and "2 of 134" in text
+    assert "--allow-fallback-durations" in text
+
+
+def test_fallback_failure_message_all_recordings_is_short():
+    names = [f"r{i:03d}.m4a" for i in range(134)]
+    text = fallback_failure_message(names, 134)
+    assert "all 134 recordings" in text and "PATH" in text
+    assert "r009.m4a" in text and "r010.m4a" not in text
+    assert "and 124 more" in text
+
+
+def test_build_notes_lists_reprobed_recordings():
+    text = " | ".join(build_notes((), (), ("z.m4a",)))
+    assert "duration re-probed (ffprobe had failed once): z.m4a" in text
+    assert "re-probed" not in " | ".join(build_notes((), ()))

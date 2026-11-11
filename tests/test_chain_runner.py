@@ -492,14 +492,102 @@ def test_unknown_previous_run_names_are_kept_and_listed(data, tmp_path, at_root,
     assert "Ghost Recording.m4a: removed (was at 3.000)" in report
 
 
-def test_fallback_like_duration_is_reported(data, at_root):
+def _shorten(recording):
     import dataclasses
+    from utils.chain_assembly import fallback_end
+    return dataclasses.replace(recording, duration=fallback_end(recording))
+
+
+def _inject(data, shorten_count=1):
+    import dataclasses
+    recs = list(data.recordings)
+    for i in range(shorten_count):
+        recs[i] = _shorten(recs[i])
+    return dataclasses.replace(data, recordings=tuple(recs))
+
+
+def _fake_probe(monkeypatch, results):
+    """Replace the runner's probe; results is a list consumed per call or a value."""
+    calls = []
+
+    def probe(media_file):
+        calls.append(media_file)
+        if isinstance(results, list):
+            return results[len(calls) - 1] if len(calls) <= len(results) else None
+        return results
+
+    monkeypatch.setattr(rct, "probe_duration", probe)
+    return calls
+
+
+def _bare(full: str) -> str:
+    return Path(full.replace("\\", "/")).name
+
+
+def test_fallback_like_duration_is_reported_when_allowed(data, at_root, monkeypatch):
+    calls = _fake_probe(monkeypatch, None)
     target = data.recordings[0]
-    last_end = max(w.end for s in target.segments for w in s.words if w.end is not None)
-    shortened = dataclasses.replace(target, duration=last_end)
-    injected = dataclasses.replace(data, recordings=(shortened, *data.recordings[1:]))
-    outputs = rct.build_outputs(rct.parse_args([]), injected)
-    bare = Path(target.recording_file.replace("\\", "/")).name
+    outputs = rct.build_outputs(
+        rct.parse_args(["--allow-fallback-durations"]), _inject(data))
     notes = outputs.report_text.split("\n\n", 1)[0]
-    assert f"possibly fallback duration (ffprobe failed?): 1: {bare}" in notes
+    assert f"possibly fallback duration (ffprobe failed?): 1: {_bare(target.recording_file)}" in notes
     assert "possibly fallback duration (ffprobe failed?): 1 (see NOTES)" in outputs.report_text
+    assert calls == [target.recording_file] * 3
+
+
+def test_reprobe_success_on_second_attempt_uses_probed_duration(data, at_root, monkeypatch):
+    target = data.recordings[0]
+    calls = _fake_probe(monkeypatch, [None, target.duration])
+    outputs = rct.build_outputs(rct.parse_args([]), _inject(data))
+    assert calls == [target.recording_file] * 2
+    clip = next(c for t in outputs.plan.tracks for c in t.clips
+                if c.recording_file == target.recording_file)
+    assert clip.source_end == target.duration
+    notes = outputs.report_text.split("\n\n", 1)[0]
+    assert f"duration re-probed (ffprobe had failed once): {_bare(target.recording_file)}" in notes
+    assert "possibly fallback duration (ffprobe failed?): 0" in notes
+
+
+def test_reprobe_failing_three_times_fails_before_writing(data, tmp_path, at_root,
+                                                          monkeypatch, capsys):
+    calls = _fake_probe(monkeypatch, None)
+    target = data.recordings[0]
+    code = rct.run(_argv(tmp_path, "--format", "both"), data=_inject(data))
+    err = capsys.readouterr().err
+    assert code == 1
+    assert calls == [target.recording_file] * 3
+    assert _bare(target.recording_file) in err
+    assert "ffprobe failed or is unavailable; clips would be too short (whole-file rule)" in err
+    assert _written(tmp_path) == []
+
+
+def test_allow_fallback_durations_proceeds_and_notes(data, tmp_path, at_root,
+                                                     monkeypatch, capsys):
+    _fake_probe(monkeypatch, None)
+    target = _bare(data.recordings[0].recording_file)
+    code = rct.run(_argv(tmp_path, "--allow-fallback-durations"), data=_inject(data))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert f"possibly fallback duration (ffprobe failed?): 1: {target}" in out
+    report = (_dirs(tmp_path)[1] / "chain_report.txt").read_text(encoding="utf-8")
+    assert f"possibly fallback duration (ffprobe failed?): 1: {target}" in report
+
+
+def test_all_recordings_flagged_gives_short_message(data, tmp_path, at_root,
+                                                    monkeypatch, capsys):
+    _fake_probe(monkeypatch, None)
+    injected = _inject(data, shorten_count=len(data.recordings))
+    code = rct.run(_argv(tmp_path), data=injected)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert f"all {EXPECTED_RECORDINGS} recordings" in err and "PATH" in err
+    assert err.count(".m4a") == 10
+    assert f"and {EXPECTED_RECORDINGS - 10} more" in err
+    assert _written(tmp_path) == []
+
+
+def test_no_flagged_recordings_never_reprobes(data, at_root, monkeypatch):
+    calls = _fake_probe(monkeypatch, 1.0)
+    outputs = rct.build_outputs(rct.parse_args([]), data)
+    assert calls == []
+    assert "re-probed" not in outputs.report_text

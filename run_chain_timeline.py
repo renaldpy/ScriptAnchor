@@ -46,6 +46,7 @@ import os
 import pickle
 import sys
 import time
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -60,6 +61,7 @@ from engine.recording_loader import load_all_recordings
 from engine.timeline_export import build_export_plan
 from utils import chain_assembly as ca
 from utils.decisions_file import load_decisions
+from utils.io import probe_duration
 from utils.models import (
     Decision,
     MultitrackTimelinePlan,
@@ -86,6 +88,7 @@ TIMELINE_NAME = "Chain Aligned Audio"
 DEFAULT_FPS = 24.0
 FORMATS = ("otio", "xmeml", "both")
 EXIT_FAILED = 1
+PROBE_ATTEMPTS = 3
 EXIT_INTERRUPTED = 130
 
 
@@ -99,6 +102,7 @@ class RunOptions:
     previous_run: Optional[Path]
     out_dir: Path
     debug_dir: Path
+    allow_fallback_durations: bool = False
 
 
 @dataclass(frozen=True)
@@ -160,6 +164,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--previous-run", type=Path, default=None, metavar="FILE")
     p.add_argument("--out-dir", type=Path, default=Path("Exports"))
     p.add_argument("--debug-dir", type=Path, default=Path("Meta/Debug"))
+    p.add_argument("--allow-fallback-durations", action="store_true",
+                   help="export even when ffprobe cannot confirm a file's length "
+                        "(clips may be shorter than their files)")
     return p
 
 
@@ -167,7 +174,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> RunOptions:
     """Parse the CLI; bad values exit with status 2 and a message on stderr."""
     ns = _parser().parse_args(argv)
     return RunOptions(ns.fps, ns.fmt, ns.markers, ns.tighten_pause,
-                      ns.decisions, ns.previous_run, ns.out_dir, ns.debug_dir)
+                      ns.decisions, ns.previous_run, ns.out_dir, ns.debug_dir,
+                      ns.allow_fallback_durations)
 
 
 def output_paths(options: RunOptions) -> dict[str, Path]:
@@ -292,6 +300,39 @@ def _human_inputs(
     return decisions, previous, unknown
 
 
+# ------------------------------------------------------------------ durations
+
+
+def _reprobe(recording: Recording) -> Optional[float]:
+    """Real duration via ffprobe, up to PROBE_ATTEMPTS tries; None if all fail."""
+    for _ in range(PROBE_ATTEMPTS):
+        probed = probe_duration(recording.recording_file)
+        if probed is not None:
+            return probed
+    return None
+
+
+def resolve_durations(
+    options: RunOptions, data: LoadedData
+) -> tuple[LoadedData, tuple[str, ...]]:
+    """Re-probe fallback-looking durations (D1); (corrected data, re-probed names).
+
+    A recording whose duration equals its last word end probably got the
+    loader's fallback (ffprobe failed). A successful re-probe replaces the
+    duration for this run. If any stays unconfirmed the run fails with
+    ValueError, unless --allow-fallback-durations is given.
+    """
+    flagged = [r for r in data.recordings if ca.has_fallback_duration(r)]
+    probed = {r.recording_file: _reprobe(r) for r in flagged}
+    fixed = {name: value for name, value in probed.items() if value is not None}
+    failed = [ca.bare_name(n) for n, value in probed.items() if value is None]
+    if failed and not options.allow_fallback_durations:
+        raise ValueError(ca.fallback_failure_message(failed, len(data.recordings)))
+    corrected = dataclasses.replace(
+        data, recordings=ca.with_durations(data.recordings, fixed))
+    return corrected, tuple(ca.bare_name(n) for n in fixed)
+
+
 # ------------------------------------------------------------------ building
 
 
@@ -318,6 +359,7 @@ def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
     """Everything up to (not including) writing files."""
     table = ca.bare_to_full_map(r.recording_file for r in data.recordings)
     decisions, previous, unknown = _human_inputs(options, table, data.master_word_count)
+    data, reprobed = resolve_durations(options, data)
     names = [r.recording_file for r in data.recordings]
     evidence = ca.build_all_evidence(names, data.segments, data.sentence_ranges, decisions)
     ranks = ca.order_ranks(names, data.creation_times)
@@ -334,7 +376,7 @@ def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
         clip_metadata=ca.clip_metadata(result, evidence, best),
     )
     fallback = ca.possible_fallback_durations(data.recordings)
-    notes = ca.build_notes(fallback, unknown)
+    notes = ca.build_notes(fallback, unknown, reprobed)
     report = _notes_block(notes)
     report += format_report(result, ordered, previous_starts=previous, best_takes=best)
     report += "\n".join(_export_lines(plan, otio_result, options, len(fallback))) + "\n"
