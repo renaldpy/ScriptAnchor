@@ -1,5 +1,6 @@
 """Tests for the read-only DaVinci Resolve .drt reader."""
 import copy
+import os
 import zipfile
 from pathlib import Path
 
@@ -233,8 +234,7 @@ def test_empty_timeline(tmp_path):
     assert read_drt_clips(simple(tmp_path, [[]])) == []
 
 
-REAL_TEST = Path("C:/Users/huzai/Downloads/PROJECT_VOICELINES_TEST.drt")
-REAL_FINAL = Path("C:/Users/huzai/Downloads/PROJECT_VOICELINES_FINAL.drt")
+DRT_DIR_ENV = "WHISPERX_DRT_DIR"  # folder holding the editor's two .drt files
 
 
 def _counts(clips):
@@ -244,10 +244,21 @@ def _counts(clips):
     return dict(sorted(counts.items()))
 
 
-@pytest.mark.skipif(not (REAL_TEST.exists() and REAL_FINAL.exists()),
-                    reason="real .drt files not present")
+def _real_files() -> tuple[Path, Path]:
+    folder = os.environ.get(DRT_DIR_ENV)
+    if not folder:
+        pytest.skip(f"set {DRT_DIR_ENV} to the folder holding the editor's "
+                    f".drt files to run this test")
+    real_test = Path(folder) / "PROJECT_VOICELINES_TEST.drt"
+    real_final = Path(folder) / "PROJECT_VOICELINES_FINAL.drt"
+    if not (real_test.exists() and real_final.exists()):
+        pytest.skip(f"real .drt files not present in {DRT_DIR_ENV}={folder}")
+    return real_test, real_final
+
+
 def test_real_files_if_present():
-    test, final = read_drt_clips(REAL_TEST), read_drt_clips(REAL_FINAL)
+    real_test, real_final = _real_files()
+    test, final = read_drt_clips(real_test), read_drt_clips(real_final)
     assert (len(test), len(final)) == (67, 134)
     for clips in (test, final):
         assert len({c.recording_file for c in clips}) == len(clips)

@@ -2,6 +2,8 @@
 
 Pure parts use hand-built fixtures with known answers. Real-data tests need
 the editor's .drt files and the pipeline data and skip when either is absent.
+The .drt files are found in the directory named by the environment variable
+WHISPERX_DRT_DIR (PROJECT_VOICELINES_TEST.drt and PROJECT_VOICELINES_FINAL.drt).
 """
 
 import os
@@ -14,8 +16,9 @@ from tools import evaluate_against_editor as ev
 from utils.drt_reader import EditorClip
 
 ROOT = Path(__file__).resolve().parent.parent
-TEST_DRT = Path("C:/Users/huzai/Downloads/PROJECT_VOICELINES_TEST.drt")
-FINAL_DRT = Path("C:/Users/huzai/Downloads/PROJECT_VOICELINES_FINAL.drt")
+DRT_DIR_ENV = "WHISPERX_DRT_DIR"
+TEST_NAME = "PROJECT_VOICELINES_TEST.drt"
+FINAL_NAME = "PROJECT_VOICELINES_FINAL.drt"
 PIPELINE_INPUTS = [
     ROOT / "Data" / "segment_alignments.pkl",
     ROOT / "Data" / "segment_metadata.pkl",
@@ -187,6 +190,30 @@ def test_rerun_command_uses_the_given_paths():
     assert "--test X/t.drt --final Y/f.drt --out Z/e.md" in text
 
 
+def test_rerun_args_use_placeholders_when_asked():
+    args = ev.rerun_args(Path("D:/x/t.drt"), Path("D:/x/f.drt"), Path("docs/e.md"),
+                         placeholders=True)
+    assert args == ["--test", "<path to PROJECT_VOICELINES_TEST.drt>",
+                    "--final", "<path to PROJECT_VOICELINES_FINAL.drt>",
+                    "--out", "docs/e.md"]
+    plain = ev.rerun_args(Path("D:/x/t.drt"), Path("D:/x/f.drt"), None)
+    assert plain == ["--test", "D:/x/t.drt", "--final", "D:/x/f.drt"]
+    text = " ".join(ev.rerun_section(args))
+    assert "--test <path to PROJECT_VOICELINES_TEST.drt> --final" in text
+
+
+@pytest.mark.parametrize("argv", [[], ["--test", "a.drt"], ["--final", "b.drt"]])
+def test_test_and_final_are_required(argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        ev.main(argv)
+    assert exc.value.code == 2
+    assert "required" in capsys.readouterr().err
+
+
+def test_no_personal_default_paths():
+    assert not hasattr(ev, "DEFAULT_TEST") and not hasattr(ev, "DEFAULT_FINAL")
+
+
 def test_percentile_and_deciles():
     values = [float(v) for v in range(11)]
     assert ev.percentile(values, 50) == pytest.approx(5.0)
@@ -249,19 +276,25 @@ def test_rule_table_markdown():
 # ------------------------------------------------------------ real data
 
 
-def _need_real_data() -> None:
-    missing = [str(p) for p in [TEST_DRT, FINAL_DRT, *PIPELINE_INPUTS] if not p.exists()]
+def _need_real_data() -> tuple[Path, Path]:
+    folder = os.environ.get(DRT_DIR_ENV)
+    if not folder:
+        pytest.skip(f"set {DRT_DIR_ENV} to the folder holding {TEST_NAME} and "
+                    f"{FINAL_NAME} to run the editor-file tests")
+    test_drt, final_drt = Path(folder) / TEST_NAME, Path(folder) / FINAL_NAME
+    missing = [str(p) for p in [test_drt, final_drt, *PIPELINE_INPUTS] if not p.exists()]
     if missing:
         pytest.skip(f"editor .drt files or pipeline data not available: {missing}")
+    return test_drt, final_drt
 
 
 @pytest.fixture(scope="module")
 def evaluation():
-    _need_real_data()
+    test_drt, final_drt = _need_real_data()
     previous = os.getcwd()
     os.chdir(ROOT)
     try:
-        return ev.evaluate(TEST_DRT, FINAL_DRT)
+        return ev.evaluate(test_drt, final_drt)
     finally:
         os.chdir(previous)
 
@@ -283,7 +316,7 @@ def test_rule_scores_for_test_and_final_files(evaluation):
 
 
 def test_evaluation_does_not_write_outside_the_given_paths(tmp_path, monkeypatch):
-    _need_real_data()
+    test_drt, final_drt = _need_real_data()
     monkeypatch.chdir(ROOT)
 
     def stamp():
@@ -292,7 +325,7 @@ def test_evaluation_does_not_write_outside_the_given_paths(tmp_path, monkeypatch
 
     before = stamp()
     out = tmp_path / "evaluation.md"
-    code = ev.main(["--test", str(TEST_DRT), "--final", str(FINAL_DRT), "--out", str(out)])
+    code = ev.main(["--test", str(test_drt), "--final", str(final_drt), "--out", str(out)])
     assert code == 0
     assert stamp() == before
     assert out.read_text(encoding="utf-8").startswith("# ")

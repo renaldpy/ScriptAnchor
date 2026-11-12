@@ -628,3 +628,113 @@ def test_unknown_placement_is_deterministic_and_does_not_mutate_inputs():
     snapshot = list(items)
     assert build_chain_timeline(items, SETTINGS) == build_chain_timeline(items, SETTINGS)
     assert items == snapshot
+
+
+# --- decision-placed joins and evidence spans (final review items 1, 2) -----
+
+
+def decided(name, first, last, order=5.0, duration=4.0, speech=None, anchors=()):
+    ev = RecordingEvidence(
+        recording_file=name, status="placed", first_word=first, last_word=last,
+        anchored_words=tuple(a.master_word for a in anchors), ignored_segments=(),
+        candidates=(), reason="decision file: position chosen by a person",
+        from_decision=True,
+    )
+    s0, s1 = (0.0, duration) if speech is None else speech
+    return ChainInput(ev, tuple(anchors), duration, s0, s1, order, name + ".txt")
+
+
+def test_decision_without_anchors_joins_after_predecessor_file_end():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, duration=7.5)
+    d = decided("d.wav", 21, 23)
+    result = build_chain_timeline([d, a], SETTINGS)
+    assert starts(result) == {"a.wav": 0.0, "d.wav": 7.5}
+    assert result.unknown_clips == ()
+    assert result.breaks == ()
+    assert result.warnings == (
+        "d.wav: placed by a person's decision at words 21-23; no matched word "
+        "lies there, joined after a.wav by script position",
+    )
+
+
+def test_decision_join_uses_predecessor_rule_not_processing_order():
+    early = rec("e.wav", {5: 1.0, 8: 2.0}, duration=3.0, order=0)
+    near = rec("n.wav", {5: 1.0, 15: 2.0}, duration=9.0, order=1)
+    late = rec("l.wav", {5: 1.0, 40: 2.0}, duration=50.0, order=2,
+               speech=(0.0, 1.0))
+    d = decided("d.wav", 30, 30, speech=(0.0, 1.0))
+    s = starts(build_chain_timeline([d, late, near, early], SETTINGS))
+    assert s["d.wav"] == 9.0  # after n (last word 15), not l (40 >= 30)
+
+
+def test_decision_join_with_tightening():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, duration=10.0, speech=(0.5, 6.0))
+    d = decided("d.wav", 21, 22, speech=(1.0, 3.0))
+    s = starts(build_chain_timeline([a, d], ChainSettings(tighten_pause=0.5)))
+    assert s["d.wav"] == pytest.approx(5.5, abs=1e-3)  # 0 + 6.0 + 0.5 - 1.0
+
+
+def test_decision_join_emits_break_for_skipped_words():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, duration=7.5)
+    d = decided("d.wav", 1000, 1003)
+    result = build_chain_timeline([a, d], SETTINGS)
+    assert result.breaks == (TimelineBreak(7.5, 21, 999),)
+    assert "words 1000-1003" in result.warnings[0]
+
+
+def test_decision_join_single_word_says_word():
+    a = rec("a.wav", {10: 1.0}, duration=2.0)
+    d = decided("d.wav", 11, 11)
+    result = build_chain_timeline([a, d], SETTINGS)
+    assert "at word 11;" in result.warnings[0]
+
+
+def test_decision_without_predecessor_stays_unknown_naming_the_decision():
+    a = rec("a.wav", {10: 1.0, 20: 2.0})
+    d = decided("d.wav", 5, 6)
+    result = build_chain_timeline([a, d], SETTINGS)
+    assert starts(result) == {"a.wav": 0.0}
+    assert [e.recording_file for e in result.unknown_entries] == ["d.wav"]
+    reason = result.unknown_entries[0].reason
+    assert "decision" in reason and "words 5-6" in reason
+    assert "nothing to follow" in reason
+
+
+def test_decision_alone_is_unknown_not_root():
+    result = build_chain_timeline([decided("d.wav", 5, 6)], SETTINGS)
+    assert result.clips == ()
+    assert "decision" in result.unknown_entries[0].reason
+
+
+def test_decision_with_anchors_inside_still_aligns_as_take():
+    a = rec("a.wav", {10: 1.0, 11: 1.5}, order=0)
+    d = decided("d.wav", 10, 11, order=1,
+                anchors=(Anchor(10, 0.4, 1.0), Anchor(11, 0.9, 1.0)))
+    result = build_chain_timeline([a, d], SETTINGS)
+    assert starts(result)["d.wav"] == pytest.approx(0.6, abs=1e-3)
+    assert not any("person's decision" in w for w in result.warnings)
+
+
+def test_non_decision_without_anchors_is_still_unknown():
+    a = rec("a.wav", {10: 1.0, 20: 2.0}, duration=7.5)
+    plain = ChainInput(evidence("p.wav", 21, 23, ()), (), 4.0, 0.0, 4.0, 5.0, "")
+    result = build_chain_timeline([a, plain], SETTINGS)
+    assert [c.recording_file for c in result.unknown_clips] == ["p.wav"]
+    assert "no usable anchors" in result.unknown_entries[0].reason
+
+
+def test_unknown_entry_carries_evidence_span_when_evidence_had_one():
+    a = rec("a.wav", {10: 1.0, 20: 2.0})
+    plain = ChainInput(evidence("p.wav", 21, 23, ()), (), 4.0, 0.0, 4.0, 5.0, "")
+    lost = rec("u.wav", {10: 1.0}, status="unknown")
+    lost = ChainInput(evidence("u.wav", None, None, (), "unknown"), (), 4.0,
+                      0.0, 4.0, 6.0, "")
+    entries = {e.recording_file: e
+               for e in build_chain_timeline([a, plain, lost], SETTINGS).unknown_entries}
+    assert entries["p.wav"].evidence_span == (21, 23)
+    assert entries["u.wav"].evidence_span is None
+
+
+def test_unknown_entry_default_span_is_none():
+    from engine.chain_timeline import UnknownEntry
+    assert UnknownEntry("x.wav", "why", ()).evidence_span is None

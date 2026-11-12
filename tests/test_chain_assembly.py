@@ -277,9 +277,10 @@ def test_clip_metadata_shape_and_json():
     )
     assert meta == {
         A: {"role": "placed", "likely_best_take": True, "ignored_segments": [7, 9],
-            "unknown_reason": None, "tied_candidates": []},
+            "unknown_reason": None, "tied_candidates": [], "evidence_span": None},
         B: {"role": "unknown", "likely_best_take": False, "ignored_segments": [],
-            "unknown_reason": "fragment tied", "tied_candidates": [[4, 5, 0.5]]},
+            "unknown_reason": "fragment tied", "tied_candidates": [[4, 5, 0.5]],
+            "evidence_span": None},
     }
     json.dumps(meta, allow_nan=False)
 
@@ -382,3 +383,47 @@ def test_build_notes_lists_reprobed_recordings():
     text = " | ".join(build_notes((), (), ("z.m4a",)))
     assert "duration re-probed (ffprobe had failed once): z.m4a" in text
     assert "re-probed" not in " | ".join(build_notes((), ()))
+
+
+# ---------------------------------------------------------------- final review
+
+
+def test_clip_metadata_carries_unknown_evidence_span():
+    placed = make_clip(A, 0.0, 5.0, "placed", None, 1, 3)
+    unknown = make_clip(B, 5.0, 2.0, "unknown")
+    entry = UnknownEntry(B, "no usable anchors (no shared-word evidence)", (),
+                         evidence_span=(2532, 2533))
+    result = ChainResult((placed,), (unknown,), (), (), (entry,))
+    meta = clip_metadata(result, {A: evidence(A), B: evidence(B)}, {})
+    assert meta[B]["evidence_span"] == [2532, 2533]
+    assert meta[A]["evidence_span"] is None
+    json.dumps(meta, allow_nan=False)
+
+
+def test_segment_evidence_skips_unusable_segment_alignments():
+    import dataclasses
+    rec = Recording(A, [segment(1, []), segment(2, []), segment(3, [])], 10.0)
+    good = seg_alignment(1, 0.9, 2, [cand(5, 3.0, [ev_item(0, 5, 2)])])
+    unverified = dataclasses.replace(seg_alignment(2, 0.8, 1), verified=False)
+    negative = dataclasses.replace(seg_alignment(3, 0.7, 1), master_start=-1)
+    als = {1: alignment(step("MATCH", 5), step("MATCH", 6)),
+           2: alignment(step("MATCH", 40)), 3: alignment(step("MATCH", 41))}
+    result = build_segment_evidence(rec, {1: good, 2: unverified, 3: negative}, als)
+    assert [s.segment_id for s in result] == [1]
+
+
+def test_zero_length_unknown_clips_are_split_off():
+    from utils.chain_assembly import split_zero_length
+    keep = make_clip(A, 5.0, 2.0, "unknown")
+    empty = make_clip(B, 7.0, 0.0, "unknown")
+    kept, dropped = split_zero_length((keep, empty))
+    assert kept == (keep,)
+    assert dropped == ("New Recording 2.m4a",)
+
+
+def test_build_notes_lists_zero_length_and_name_order():
+    text = " | ".join(build_notes((), (), (), zero_length=("z.m4a",), name_order=True))
+    assert "zero-length file, not exported: z.m4a" in text
+    assert "creation time is unavailable" in text and "name order" in text
+    plain = " | ".join(build_notes((), ()))
+    assert "zero-length" not in plain and "unavailable" not in plain

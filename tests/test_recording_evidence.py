@@ -321,3 +321,25 @@ def test_override_none_leaves_behaviour_unchanged():
     assert build_evidence("r.m4a", segs, [], EvidenceSettings(), None) == build_evidence(
         "r.m4a", segs, [], EvidenceSettings()
     )
+
+
+# --- from_decision marks a person's position (final review item 1) ---------
+
+
+def test_from_decision_true_for_position_override():
+    segs = [seg(1, 10, 20)]
+    result = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("position", 500, 505)
+    )
+    assert result.from_decision is True
+    assert result.anchored_words == ()
+
+
+def test_from_decision_false_without_override_and_for_unknown_override():
+    segs = [seg(1, 10, 20)]
+    automatic = build_evidence("r.m4a", segs, [], EvidenceSettings())
+    marked = build_evidence(
+        "r.m4a", segs, [], EvidenceSettings(), Decision("unknown")
+    )
+    assert automatic.from_decision is False
+    assert marked.from_decision is False

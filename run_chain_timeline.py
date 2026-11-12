@@ -9,6 +9,7 @@ USAGE:
     python run_chain_timeline.py [--fps 24] [--format otio|xmeml|both]
         [--markers] [--tighten-pause SECONDS] [--decisions FILE]
         [--previous-run FILE] [--out-dir Exports] [--debug-dir Meta/Debug]
+        [--allow-fallback-durations]
 
 Inputs (read-only):
     Data/segment_alignments.pkl, Data/segment_metadata.pkl,
@@ -36,6 +37,12 @@ it decides which take is the alignment reference. It therefore changes take
 positions (see utils/chain_assembly.py). The report's NOTES block says so,
 and also counts recordings whose duration looks like the loader's ffprobe
 fallback (last word end), which would export a clip shorter than its file.
+Creation time is st_birthtime when the platform has it, else st_ctime on
+Windows (where it is the creation time); elsewhere every file gets 0.0, so
+the order falls back to the file name, and NOTES says so.
+
+A recording of length <= 0 stays in the report as unknown but is left out of
+the export (NOTES: "zero-length file, not exported").
 """
 from __future__ import annotations
 
@@ -113,6 +120,7 @@ class LoadedData:
     anchors: dict[str, tuple]
     creation_times: dict[str, float]
     master_word_count: int
+    creation_time_available: bool = True
 
 
 @dataclass(frozen=True)
@@ -213,11 +221,23 @@ def load_master_facts(
     return ranges, int(database.word_count)
 
 
+def creation_time_available() -> bool:
+    """True when file creation times can be read on this platform."""
+    return hasattr(os.stat_result, "st_birthtime") or sys.platform == "win32"
+
+
 def _creation_time(recording_file: str) -> float:
+    """st_birthtime, else st_ctime on Windows, else 0.0 (name order)."""
     try:
-        return os.stat(RECORDINGS_DIR / ca.bare_name(recording_file)).st_ctime
+        stat = os.stat(RECORDINGS_DIR / ca.bare_name(recording_file))
     except OSError:
         return 0.0
+    birth = getattr(stat, "st_birthtime", None)
+    if birth is not None:
+        return birth
+    if sys.platform == "win32":
+        return stat.st_ctime
+    return 0.0
 
 
 def load_data() -> LoadedData:
@@ -241,6 +261,7 @@ def load_data() -> LoadedData:
         creation_times={r.recording_file: _creation_time(r.recording_file)
                         for r in recordings},
         master_word_count=word_count,
+        creation_time_available=creation_time_available(),
     )
 
 
@@ -260,6 +281,8 @@ def load_previous_run(path: Path) -> dict[str, float]:
         data = json.loads(text, parse_constant=reject_constant)
     except json.JSONDecodeError as exc:
         raise ValueError(f"previous-run file {path} is not valid JSON: {exc}") from exc
+    except RecursionError:
+        raise ValueError(f"previous-run file {path} is nested too deeply") from None
     return ca.parse_previous_run(data, str(path))
 
 
@@ -355,6 +378,24 @@ def _notes_block(notes: Sequence[str]) -> str:
     return "NOTES\n" + "".join(f"  {line}\n" for line in notes) + "\n"
 
 
+def _export(
+    options: RunOptions, result: ChainResult, metadata: dict[str, dict[str, object]],
+    ranks: dict[str, int],
+) -> tuple[MultitrackTimelinePlan, OtioBuildResult, tuple[str, ...]]:
+    """(plan, OTIO result, bare names of zero-length files left out of both)."""
+    exportable, zero_length = ca.split_zero_length(result.unknown_clips)
+    plan = ca.assign_chain_tracks(result.clips, exportable, ranks)
+    export = build_export_plan(
+        plan, TimelineExportSettings(fps=options.fps, timeline_name=TIMELINE_NAME))
+    kept = {c.recording_file for c in (*result.clips, *exportable)}
+    otio_result = build_otio_timeline_result(
+        export,
+        markers=result.breaks if options.markers else (),
+        clip_metadata={k: v for k, v in metadata.items() if k in kept},
+    )
+    return plan, otio_result, zero_length
+
+
 def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
     """Everything up to (not including) writing files."""
     table = ca.bare_to_full_map(r.recording_file for r in data.recordings)
@@ -365,18 +406,13 @@ def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
     ranks = ca.order_ranks(names, data.creation_times)
     inputs = ca.build_chain_inputs(data.recordings, evidence, data.anchors, ranks)
     result = build_chain_timeline(inputs, ChainSettings(tighten_pause=options.tighten_pause))
-    plan = ca.assign_chain_tracks(result.clips, result.unknown_clips, ranks)
-    export = build_export_plan(
-        plan, TimelineExportSettings(fps=options.fps, timeline_name=TIMELINE_NAME))
     ordered = [evidence[n] for n in names]
     best = likely_best_take(result, ca.confidence_by_recording(ordered, data.segments))
-    otio_result = build_otio_timeline_result(
-        export,
-        markers=result.breaks if options.markers else (),
-        clip_metadata=ca.clip_metadata(result, evidence, best),
-    )
+    plan, otio_result, zero_length = _export(
+        options, result, ca.clip_metadata(result, evidence, best), ranks)
     fallback = ca.possible_fallback_durations(data.recordings)
-    notes = ca.build_notes(fallback, unknown, reprobed)
+    notes = ca.build_notes(fallback, unknown, reprobed, zero_length,
+                           name_order=not data.creation_time_available)
     report = _notes_block(notes)
     report += format_report(result, ordered, previous_starts=previous, best_takes=best)
     report += "\n".join(_export_lines(plan, otio_result, options, len(fallback))) + "\n"

@@ -72,6 +72,8 @@ def _read_json(path: str | os.PathLike[str]) -> object:
         raise FileNotFoundError(f"decisions file not found: {os.fspath(path)}") from None
     except json.JSONDecodeError as exc:
         raise ValueError(f"decisions file {os.fspath(path)} is not valid JSON: {exc}") from exc
+    except RecursionError:
+        raise ValueError(f"decisions file {os.fspath(path)} is nested too deeply") from None
 
 
 def load_decisions(

@@ -11,9 +11,11 @@ otherwise any candidate is accepted.  Several equally good candidates make the
 recording ``unknown`` with the tied candidates listed.  A fragment with no
 candidate data falls back to the region logic.
 
-Known hole (for the clip-alignment step): a placed fragment can have
-``anchored_words == ()`` when the chosen span contains none of its matched
-words, so a consumer that aligns clips by anchors must handle that case.
+A placed result can have ``anchored_words == ()`` when the chosen span holds
+none of the recording's matched words (a fragment's best partial candidate,
+or a person's position decision).  engine/chain_timeline.py handles both: an
+automatic one becomes an unknown recording with its span reported, and a
+decision (``from_decision`` True) is joined by its script position.
 
 Region rule: a region is a chain of segments (audio order) whose matched
 script words increase: each segment's lowest matched word is >= the previous
@@ -76,6 +78,9 @@ class RecordingEvidence:
     ignored_segments: tuple[int, ...]
     candidates: tuple[CandidateSpan, ...]
     reason: str
+    # True only for a person's "position" decision (D25): the chain may then
+    # place it by script position even when no matched word lies in its span.
+    from_decision: bool = False
 
 
 Region = tuple[SegmentEvidence, ...]
@@ -210,7 +215,7 @@ def _apply_override(
     }))
     return RecordingEvidence(
         recording_file, STATUS_PLACED, first, last, anchored, (), (),
-        "decision file: position chosen by a person",
+        "decision file: position chosen by a person", from_decision=True,
     )
 
 

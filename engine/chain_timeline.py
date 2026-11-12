@@ -3,7 +3,7 @@
 Pure module: plain data in, plain data out (no I/O, clock, randomness or
 global state).  Every clip covers its whole file (D1).
 
-Rule implemented in this step (controller rulings, binding):
+Rules:
 
 1. Usable anchors of a recording are its ``Anchor`` objects whose
    ``master_word`` is in ``evidence.anchored_words`` (stray-segment anchors
@@ -12,9 +12,10 @@ Rule implemented in this step (controller rulings, binding):
 2. A recording is UNKNOWN when its evidence status is not ``"placed"``, when
    it has no usable anchors (this includes a placed fragment whose
    ``anchored_words`` is empty: no anchors means no shared-word evidence, so
-   it is never guessed, D2), or when its duration is not positive.  It is
-   also unknown when it must join but cannot (see 5).  One warning per
-   unknown recording (warning texts unchanged).
+   it is never guessed, D2) unless a person decided its position (13), or
+   when its duration is not positive.  It is also unknown when it must join
+   but cannot (see 5 and 13).  One warning per unknown recording:
+   ``"<name>: unknown, <reason>"``.
 3. Processing order is ``evidence.first_word``, then ``order_key``, then
    ``recording_file``.  The first usable recording in that order is the ROOT
    and starts at 0.0.
@@ -68,8 +69,21 @@ Rule implemented in this step (controller rulings, binding):
    position).  Starts are rounded to 3 decimals.  A duration <= 0 is clamped
    to 0.0 (the clip still exists).  Unknown recordings never take part in
    alignment, joins, guard or breaks.  ``unknown_entries`` parallels
-   ``unknown_clips`` and carries the reason text of the warning plus the tied
-   candidates of the evidence (D19).  Clips keep ``reason="unknown"``.
+   ``unknown_clips`` and carries the reason text of the warning, the tied
+   candidates of the evidence (D19) and ``evidence_span``: the evidence's
+   (first_word, last_word) when both are set, i.e. a position the chain
+   could not use (None otherwise).  Clips keep ``reason="unknown"``.
+13. Decision-placed joins (D25, D2): a recording whose evidence comes from a
+   person's position decision (``from_decision``), with status placed and
+   first/last word set, but NO usable anchors, is never aligned as a take
+   and never becomes the root.  It is placed as a join by script position
+   exactly as in 5, 6, 9, 10 and 11 (predecessor rule, butt-join or
+   tightening, speech guard, breaks), with the warning ``"<name>: placed by
+   a person's decision at words A-B; no matched word lies there, joined
+   after <predecessor> by script position"`` (``word A`` when A == B).  Only
+   the script position is used, so no timing is invented.  With no
+   predecessor it is unknown with a reason naming the decision.  A decision
+   WITH usable anchors is handled like any other placed recording.
 """
 from __future__ import annotations
 
@@ -90,6 +104,7 @@ ROUND_DIGITS = 3
 SPEECH_OVERLAP_TOLERANCE = 0.001
 NOTHING_TO_FOLLOW_TEXT = "no placed recording ends before its first script word (nothing to follow)"
 NO_FIRST_WORD_TEXT = "no first script word, so it cannot join a placed recording"
+NO_USABLE_ANCHORS_TEXT = "no usable anchors (no shared-word evidence)"
 
 
 @dataclass(frozen=True)
@@ -120,6 +135,7 @@ class UnknownEntry:
     recording_file: str
     reason: str
     candidates: tuple[CandidateSpan, ...]
+    evidence_span: Optional[tuple[int, int]] = None
 
 
 @dataclass(frozen=True)
@@ -149,11 +165,23 @@ def _order_key(item: ChainInput) -> tuple[float, float, str]:
     return (rank, item.order_key, item.evidence.recording_file)
 
 
+def words_text(first: int, last: int) -> str:
+    """'word N' for a single word, else 'words A-B'."""
+    return f"word {first}" if first == last else f"words {first}-{last}"
+
+
+def _is_decision_join(item: ChainInput, times: dict[int, float]) -> bool:
+    """A person's position with no usable anchor: joined by script position."""
+    ev = item.evidence
+    return (ev.from_decision and ev.status == STATUS_PLACED and not times
+            and ev.first_word is not None and ev.last_word is not None)
+
+
 def _unknown_reason(item: ChainInput, times: dict[int, float]) -> Optional[str]:
     if item.evidence.status != STATUS_PLACED:
         return f"evidence status is {item.evidence.status!r}"
-    if not times:
-        return "no usable anchors (no shared-word evidence)"
+    if not times and not _is_decision_join(item, times):
+        return NO_USABLE_ANCHORS_TEXT
     if item.duration <= 0:
         return "file duration is not positive"
     return None
@@ -180,6 +208,13 @@ def _unknown_clip(item: ChainInput, start: float) -> AudioClipPlan:
     )
 
 
+def _evidence_span(item: ChainInput) -> Optional[tuple[int, int]]:
+    first, last = item.evidence.first_word, item.evidence.last_word
+    if first is None or last is None:
+        return None
+    return (first, last)
+
+
 def _unknown_outputs(
     unknown: Sequence[tuple[ChainInput, str]], first_start: float
 ) -> tuple[tuple[AudioClipPlan, ...], tuple[UnknownEntry, ...]]:
@@ -193,7 +228,8 @@ def _unknown_outputs(
         clip = _unknown_clip(item, round(start, ROUND_DIGITS))
         clips.append(clip)
         entries.append(UnknownEntry(
-            item.evidence.recording_file, reason, item.evidence.candidates))
+            item.evidence.recording_file, reason, item.evidence.candidates,
+            _evidence_span(item)))
         start = clip.timeline_end
     return tuple(clips), tuple(entries)
 
@@ -332,6 +368,54 @@ def _initial_start(
     return start, False, pred, None
 
 
+@dataclass(frozen=True)
+class _Placement:
+    start: float = 0.0
+    is_take: bool = False
+    pred: Optional[ChainInput] = None
+    reason: Optional[str] = None
+    note: Optional[str] = None
+
+
+def _decision_placement(
+    item: ChainInput,
+    placed_items: Sequence[ChainInput],
+    starts: dict[str, float],
+    pause: Optional[float],
+) -> _Placement:
+    """Join a decision-placed recording without anchors by script position."""
+    ev = item.evidence
+    span = words_text(ev.first_word, ev.last_word)
+    pred = _predecessor(item, placed_items, starts)
+    if pred is None:
+        return _Placement(reason=(
+            f"placed by a person's decision at {span}, but {NOTHING_TO_FOLLOW_TEXT}"))
+    start = _tightened_join_start(pred, starts[pred.evidence.recording_file], item, pause)
+    note = (f"{ev.recording_file}: placed by a person's decision at {span}; no "
+            f"matched word lies there, joined after {pred.evidence.recording_file} "
+            f"by script position")
+    return _Placement(start, False, pred, None, note)
+
+
+def _placement(
+    item: ChainInput,
+    times: dict[int, float],
+    refs: Sequence[tuple[dict[int, float], float]],
+    placed_items: Sequence[ChainInput],
+    starts: dict[str, float],
+    pause: Optional[float],
+) -> _Placement:
+    """Start before the guard, or the reason the recording is unknown."""
+    reason = _unknown_reason(item, times)
+    if reason is not None:
+        return _Placement(reason=reason)
+    if _is_decision_join(item, times):
+        return _decision_placement(item, placed_items, starts, pause)
+    raw, is_take, pred, reason = _initial_start(
+        item, times, refs, placed_items, starts, pause)
+    return _Placement(raw, is_take, pred, reason)
+
+
 def build_chain_timeline(
     inputs: Sequence[ChainInput], settings: ChainSettings
 ) -> ChainResult:
@@ -348,19 +432,18 @@ def build_chain_timeline(
     for item in sorted(inputs, key=_order_key):
         name = item.evidence.recording_file
         times = _usable_times(item)
-        reason = _unknown_reason(item, times)
-        raw, is_take, pred = 0.0, False, None
-        if reason is None:
-            raw, is_take, pred, reason = _initial_start(
-                item, times, refs, placed_items, starts, pause)
-        if reason is not None:
-            unknown.append((item, reason))
-            warnings.append(f"{name}: unknown, {reason}")
+        place = _placement(item, times, refs, placed_items, starts, pause)
+        if place.reason is not None:
+            unknown.append((item, place.reason))
+            warnings.append(f"{name}: unknown, {place.reason}")
             continue
-        start, avoided, capped = _guard(item, times, raw, others)
-        warnings += _guard_warnings(name, raw, start, avoided, is_take, capped)
-        if pred is not None:
-            raw_breaks += _breaks_for(pred, item, start)
+        if place.note is not None:
+            warnings.append(place.note)
+        start, avoided, capped = _guard(item, times, place.start, others)
+        warnings += _guard_warnings(name, place.start, start, avoided,
+                                    place.is_take, capped)
+        if place.pred is not None:
+            raw_breaks += _breaks_for(place.pred, item, start)
         placed_items.append(item)
         starts[name] = start
         refs.append((times, start))

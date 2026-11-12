@@ -181,3 +181,75 @@ def test_tie_goes_to_smallest_name_regardless_of_clip_order():
                       clip("b.wav", 2, 10, 0, 10)])
     flags = likely_best_take(r, {"z.wav": 0.5, "m.wav": 0.5, "b.wav": 0.5})
     assert flags == {"z.wav": False, "m.wav": False, "b.wav": True}
+
+
+# ------------------------------------------------------------ final review
+
+
+def test_no_anchor_unknown_prints_the_rejected_evidence_span():
+    entry = UnknownEntry("u.wav", "no usable anchors (no shared-word evidence)", (),
+                         evidence_span=(2532, 2533))
+    text = format_report(result(entries=[entry]), [])
+    assert ("evidence pointed at words 2532-2533; none of its matched words "
+            "lie there") in text
+
+
+def test_other_unknown_with_span_prints_neutral_span_and_single_word():
+    entry = UnknownEntry("u.wav", "file duration is not positive", (),
+                         evidence_span=(40, 40))
+    text = format_report(result(entries=[entry]), [])
+    assert "evidence span: word 40" in text
+    assert "pointed at" not in text
+
+
+def test_unknown_without_span_prints_no_span_line():
+    entry = UnknownEntry("u.wav", "evidence status is 'unknown'", ())
+    text = format_report(result(entries=[entry]), [])
+    assert "span" not in text and "pointed at" not in text
+
+
+def test_single_word_ranges_say_word():
+    entry = UnknownEntry("u.wav", "tied", (CandidateSpan(7, 7, 0.5),))
+    r = result(breaks=[TimelineBreak(1.0, 1356, 1356)], entries=[entry])
+    text = format_report(r, [])
+    assert "word 1356 not recorded" in text and "words 1356-1356" not in text
+    assert "word 7 (score 0.500)" in text and "words 7-7" not in text
+
+
+def test_report_prints_bare_names_everywhere():
+    full_a, full_b = "RECORDINGS\\New Recording 1.m4a", "RECORDINGS\\New Recording 2.m4a"
+    full_u = "RECORDINGS\\New Recording 9.m4a"
+    r = result(
+        clips=[clip(full_a, 0, 10, 0, 10), clip(full_b, 2, 10, 0, 10)],
+        unknown_clips=[clip(full_u, 30.0)],
+        warnings=[f"{full_b}: moved 1.000 s later to avoid speech of {full_a} (join)"],
+        entries=[UnknownEntry(full_u, "why", ())],
+    )
+    ev = RecordingEvidence(full_a, "placed", 0, 10, (), (4,), (), "")
+    text = format_report(r, [ev], previous_starts={full_a: 3.0},
+                         best_takes={full_a: True, full_b: False})
+    assert "RECORDINGS\\" not in text
+    assert ("New Recording 2.m4a: moved 1.000 s later to avoid speech of "
+            "New Recording 1.m4a (join)") in text
+    assert "  New Recording 9.m4a: why" in text
+    assert "  New Recording 1.m4a: segments 4" in text
+    assert "New Recording 1.m4a: moved from 3.000 to 0.000" in text
+
+
+def test_best_takes_list_every_member_of_each_stacked_group():
+    clips = [
+        clip("a.wav", 0, 10, 0, 10), clip("b.wav", 2, 10, 5, 15),
+        clip("solo.wav", 100, 10, 50, 60),
+        clip("c.wav", 200, 10, 70, 80), clip("d.wav", 201, 10, 70, 80),
+        clip("e.wav", 202, 10, 70, 80),
+    ]
+    r = result(clips=clips)
+    flags = likely_best_take(r, {"a.wav": 0.4, "b.wav": 0.8, "c.wav": 0.3,
+                                 "d.wav": 0.9, "e.wav": 0.1})
+    text = format_report(r, [], best_takes=flags)
+    section = text[text.index("LIKELY BEST TAKES"):]
+    assert "  a.wav, b.wav*" in section
+    assert "  c.wav, d.wav*, e.wav" in section
+    assert "solo.wav" not in section
+    assert "* = likely best take" in section
+    assert "informational" in section and "moves no clip" in section

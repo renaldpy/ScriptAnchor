@@ -30,6 +30,7 @@ PHASE1_OUTPUTS = [
     ROOT / "Data" / "alignment_debug.pkl",
 ]
 EXPECTED_RECORDINGS = 134
+NL2 = chr(10) * 2
 
 
 def _dirs(tmp: Path) -> tuple[Path, Path]:
@@ -305,7 +306,7 @@ def test_clip_metadata_written_for_every_clip(first_run):
     for clip in timeline.find_clips():
         chain = clip.metadata["whisperx_chain"]
         assert set(chain) == {"role", "likely_best_take", "ignored_segments",
-                              "unknown_reason", "tied_candidates"}
+                              "unknown_reason", "tied_candidates", "evidence_span"}
         roles[clip.name] = chain["role"]
     assert sum(r == "unknown" for r in roles.values()) == len(outputs.result.unknown_clips)
 
@@ -327,25 +328,26 @@ def test_spec_examples_on_real_data(first_run):
     assert "262" in unknown
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "FINDING (task-15 report): 230(1) 'One final chip.' matches master sentence "
-    "915-917 exactly, so D17/D19 place it there; the '2 tied at 1.0' in Q5c are "
-    "verification similarities of a non-sentence span (912-914)."))
-def test_spec_230_1_is_unknown(first_run):
+def test_spec_230_1_is_placed_on_its_whole_sentence(first_run):
+    # 'One final chip.' matches master sentence 915-917 exactly, so D17 places
+    # it there (the Q5c "tie" was between verification similarities).
     _, _, outputs = first_run
-    unknown = {_short(e.recording_file) for e in outputs.result.unknown_entries}
-    assert "230(1)" in unknown
+    assert _placed_ranges(outputs)["230(1)"] == (915, 917)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "FINDING (task-15 report): 262 is unknown (no usable anchors at its chosen "
-    "span) but lists no tied candidates: by Candidate.score its best partial "
-    "candidate (2532-2533, 1.464) is unique; the tie in Q5c is between "
-    "verification similarities (alternative_alignments, 9 at 0.1425)."))
-def test_spec_262_lists_tied_candidates(first_run):
+def test_spec_262_is_unknown_with_reason_and_evidence_span(first_run):
+    # Its unique best partial candidate (2532-2533) holds none of its matched
+    # words, so the chain has no usable anchor; the span is reported (item 2).
     _, _, outputs = first_run
     entries = {_short(e.recording_file): e for e in outputs.result.unknown_entries}
-    assert len(entries["262"].candidates) >= 2
+    assert entries["262"].reason == "no usable anchors (no shared-word evidence)"
+    assert entries["262"].evidence_span == (2532, 2533)
+    assert entries["262"].candidates == ()
+    report = (_dirs(first_run[0])[1] / "chain_report.txt").read_text(encoding="utf-8")
+    assert ("New Recording 262.m4a: no usable anchors (no shared-word evidence)"
+            in report)
+    assert ("evidence pointed at words 2532-2533; none of its matched words lie there"
+            in report)
 
 
 # ------------------------------------------------------------ fix round 1
@@ -591,3 +593,96 @@ def test_no_flagged_recordings_never_reprobes(data, at_root, monkeypatch):
     outputs = rct.build_outputs(rct.parse_args([]), data)
     assert calls == []
     assert "re-probed" not in outputs.report_text
+
+
+# ------------------------------------------------------------ final review
+
+
+def test_position_decision_without_matched_words_places_262_as_join(
+        data, tmp_path, at_root):
+    decisions = tmp_path / "decisions.json"
+    decisions.write_text(
+        '{"New Recording 262.m4a": {"first_word": 1000, "last_word": 1003}}',
+        encoding="utf-8")
+    opts = rct.parse_args(_argv(tmp_path, "--decisions", str(decisions)))
+    outputs = rct.execute(opts, data)
+    placed = _placed_ranges(outputs)
+    assert placed["262"] == (1000, 1003)
+    assert outputs.result.unknown_entries == ()
+    assert "262" not in {_short(c.recording_file) for c in outputs.result.unknown_clips}
+    report = (_dirs(tmp_path)[1] / "chain_report.txt").read_text(encoding="utf-8")
+    assert ("New Recording 262.m4a: placed by a person's decision at words "
+            "1000-1003; no matched word lies there, joined after") in report
+    assert "by script position" in report
+    assert "unknown recordings: 0" in report
+
+
+def _stat(**fields):
+    from types import SimpleNamespace
+    return SimpleNamespace(**fields)
+
+
+def test_creation_time_prefers_birth_time(monkeypatch):
+    monkeypatch.setattr(rct.os, "stat", lambda _p: _stat(st_birthtime=5.0, st_ctime=9.0))
+    monkeypatch.setattr(rct.sys, "platform", "darwin")
+    assert rct._creation_time("a.m4a") == 5.0
+
+
+def test_creation_time_uses_ctime_on_windows(monkeypatch):
+    monkeypatch.setattr(rct.os, "stat", lambda _p: _stat(st_ctime=9.0))
+    monkeypatch.setattr(rct.sys, "platform", "win32")
+    assert rct._creation_time("a.m4a") == 9.0
+    assert rct.creation_time_available() is True
+
+
+def test_creation_time_unavailable_elsewhere_falls_back_to_name_order(monkeypatch):
+    monkeypatch.setattr(rct.os, "stat", lambda _p: _stat(st_ctime=9.0))
+    monkeypatch.setattr(rct.sys, "platform", "linux")
+    assert rct._creation_time("a.m4a") == 0.0
+    assert rct.creation_time_available() is False
+
+
+def test_name_order_note_when_creation_time_unavailable(data, at_root):
+    import dataclasses
+    by_name = dataclasses.replace(
+        data, creation_times={n: 0.0 for n in data.creation_times},
+        creation_time_available=False)
+    notes = rct.build_outputs(rct.parse_args([]), by_name).report_text.split(NL2, 1)[0]
+    assert "creation time is unavailable" in notes and "name order" in notes
+
+
+def _deep_json(path: Path) -> Path:
+    depth = 100_000
+    path.write_text("[" * depth + "]" * depth, encoding="utf-8")
+    return path
+
+
+def test_deeply_nested_previous_run_is_a_clean_value_error(tmp_path):
+    deep = _deep_json(tmp_path / "deep_prev.json")
+    with pytest.raises(ValueError, match="deep_prev.json"):
+        rct.load_previous_run(deep)
+
+
+def test_deeply_nested_decisions_is_a_clean_value_error(tmp_path):
+    from utils.decisions_file import load_decisions
+    deep = _deep_json(tmp_path / "deep_dec.json")
+    with pytest.raises(ValueError, match="deep_dec.json"):
+        load_decisions(deep, set())
+
+
+def test_zero_length_recording_does_not_crash_the_run(data, at_root):
+    import dataclasses
+    recs = list(data.recordings)
+    target = recs[5]
+    recs[5] = dataclasses.replace(target, duration=0.0)
+    outputs = rct.build_outputs(rct.parse_args([]),
+                                dataclasses.replace(data, recordings=tuple(recs)))
+    bare = _bare(target.recording_file)
+    unknown = [e.recording_file for e in outputs.result.unknown_entries]
+    assert target.recording_file in unknown
+    exported = {c.recording_file for t in outputs.plan.tracks for c in t.clips}
+    assert target.recording_file not in exported
+    assert len(exported) == EXPECTED_RECORDINGS - 1
+    notes = outputs.report_text.split(NL2, 1)[0]
+    assert f"zero-length file, not exported: {bare}" in notes
+    assert f"  {bare}: file duration is not positive" in outputs.report_text

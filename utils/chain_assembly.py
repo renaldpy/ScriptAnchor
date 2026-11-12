@@ -45,7 +45,7 @@ from engine.recording_evidence import (
     SegmentEvidence,
     build_evidence,
 )
-from engine.recording_placement import Anchor
+from engine.recording_placement import Anchor, is_usable_segment_alignment
 from engine.track_assignment import assign_tracks
 from utils.io import transcript_path
 from utils.models import (
@@ -145,11 +145,15 @@ def build_segment_evidence(
     segment_alignments: Mapping[int, SegmentAlignment],
     alignments: Mapping[int, object],
 ) -> tuple[SegmentEvidence, ...]:
-    """One SegmentEvidence per segment that has a SegmentAlignment, audio order."""
+    """One SegmentEvidence per segment with a usable SegmentAlignment, audio order.
+
+    "Usable" is the same ``is_usable_segment_alignment`` check that decides
+    which segments give anchors, so evidence and anchors never disagree.
+    """
     out: list[SegmentEvidence] = []
     for segment in recording.segments:
         seg_alignment = segment_alignments.get(segment.id)
-        if seg_alignment is None:
+        if seg_alignment is None or not is_usable_segment_alignment(seg_alignment):
             continue
         alignment = alignments.get(segment.id)
         words = matched_master_words(alignment) if alignment is not None else ()
@@ -257,6 +261,7 @@ def confidence_by_recording(
 def _entry_metadata(
     role: str, best: bool, ev: RecordingEvidence | None,
     reason: str | None, tied: Sequence[CandidateSpan],
+    span: tuple[int, int] | None = None,
 ) -> dict[str, object]:
     return {
         "role": role,
@@ -264,6 +269,7 @@ def _entry_metadata(
         "ignored_segments": list(ev.ignored_segments) if ev is not None else [],
         "unknown_reason": reason,
         "tied_candidates": [[c.first_word, c.last_word, c.score] for c in tied],
+        "evidence_span": list(span) if span is not None else None,
     }
 
 
@@ -283,7 +289,7 @@ def clip_metadata(
     for entry in result.unknown_entries:
         meta[entry.recording_file] = _entry_metadata(
             ROLE_UNKNOWN, False, evidence.get(entry.recording_file),
-            entry.reason, entry.candidates,
+            entry.reason, entry.candidates, entry.evidence_span,
         )
     return meta
 
@@ -329,6 +335,11 @@ ORDER_NOTE = (
     "change creation times and so move takes."
 )
 FALLBACK_LABEL = "possibly fallback duration (ffprobe failed?)"
+ZERO_LENGTH_LABEL = "zero-length file, not exported"
+NAME_ORDER_NOTE = (
+    "creation time is unavailable on this platform; recordings were ordered "
+    "by file name (name order)"
+)
 REPROBED_LABEL = "duration re-probed (ffprobe had failed once)"
 FALLBACK_FAILURE = (
     "ffprobe failed or is unavailable; clips would be too short (whole-file rule)"
@@ -376,10 +387,17 @@ def build_notes(
     fallback_names: Sequence[str],
     unknown_previous: Sequence[str],
     reprobed: Sequence[str] = (),
+    zero_length: Sequence[str] = (),
+    name_order: bool = False,
 ) -> tuple[str, ...]:
     """Lines for the runner's NOTES block (and the console)."""
     count = f"{FALLBACK_LABEL}: {len(fallback_names)}"
-    notes = [ORDER_NOTE, count + (f": {', '.join(fallback_names)}" if fallback_names else "")]
+    notes = [ORDER_NOTE]
+    if name_order:
+        notes.append(NAME_ORDER_NOTE)
+    notes.append(count + (f": {', '.join(fallback_names)}" if fallback_names else ""))
+    if zero_length:
+        notes.append(f"{ZERO_LENGTH_LABEL}: {', '.join(zero_length)}")
     if reprobed:
         notes.append(f"{REPROBED_LABEL}: {', '.join(reprobed)}")
     if unknown_previous:
@@ -388,6 +406,20 @@ def build_notes(
             f"as removed): {', '.join(unknown_previous)}"
         )
     return tuple(notes)
+
+
+def split_zero_length(
+    unknown_clips: Sequence[AudioClipPlan],
+) -> tuple[tuple[AudioClipPlan, ...], tuple[str, ...]]:
+    """(clips to export, bare names of zero-length clips left out of the export).
+
+    A file of length <= 0 cannot become a clip in the export (the export plan
+    rejects it), so it stays a listed unknown recording in the report only.
+    """
+    kept = tuple(c for c in unknown_clips if c.source_end - c.source_start > 0)
+    dropped = tuple(bare_name(c.recording_file) for c in unknown_clips
+                    if c.source_end - c.source_start <= 0)
+    return kept, dropped
 
 
 def with_durations(
