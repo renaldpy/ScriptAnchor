@@ -66,10 +66,11 @@ Algorithm, in script order of each recording's dominant-region first word (ties 
 2. **Shares a script word with an already-placed recording** (a take): choose the earliest placed such recording `A` and the first shared master word `w`. Set `B.start = A.start + A.time(w) - B.time(w)` (D28, part 1).
 3. **Shares none** (a join): the predecessor is the placed recording whose script range ends latest before `B`'s first word.
    - Default (butt-join): `B.start` is the predecessor's file end. This is what the editor mostly did.
-   - Tightening, if enabled with a minimum pause `p`: `B`'s first spoken word starts `p` seconds after the latest speech end among placed recordings it must follow. Files may then overlap in silence only.
+   - Tightening, if enabled with a minimum pause `p`: `B`'s first spoken word starts `p` seconds after the join PREDECESSOR's speech end (the predecessor only, not other placed recordings), and never later than the butt-join start: tightening only shortens the gap. Files may then overlap in silence only; the speech guard (step 4) still applies to every unrelated placed recording.
+   - A recording placed by a person's position decision (D25) whose decided words hold none of its matched words has no anchor to align with: it is always joined this way by its decided script position (never a take, never the root), with a warning; with no predecessor it stays unknown.
 4. **Speech guard (D28, part 2):** after placing, if `B`'s spoken words overlap the spoken words of a placed recording that shares no script word with it, move `B` to the earliest start without that overlap and add a warning. Takes of the same lines are exempt.
 5. **Breaks (D13):** where a join skips master words (the next recording's first word is not adjacent to the predecessor's last), emit `TimelineBreak(timeline_time, first_missing_word, last_missing_word)`. No time is inserted for the gap (D12).
-6. **Unknown recordings (D16):** placed after the last placed clip's end, on one extra track, back to back, with their reasons and tied candidates attached.
+6. **Unknown recordings (D16):** placed after the last placed clip's end, on one extra track, back to back, with their reasons, tied candidates and (when their evidence pointed at words the chain could not use) that evidence span attached. A zero-length file stays in the report as unknown but is left out of the export.
 
 Why this and not a global rate: it uses only relative evidence (shared words, file ends), so it cannot accumulate rate error and it works for any speaker.
 
@@ -120,7 +121,7 @@ The decisions file is plain JSON: per recording, either `"unknown"` or a master 
 ## 6. Data flow and errors
 
 - Missing or corrupt inputs fail at load with the file named; nothing is silently skipped.
-- A recording with no usable anchors is `unknown`, never guessed (D2).
+- A recording with no usable anchors is `unknown`, never guessed (D2), unless a person's position decision places it: then it is joined by that script position only, so no timing is invented.
 - Every fallback leaves a trace in the report: warnings, ignored segments, tied candidates, moved clips.
 - Determinism: no randomness and no clock reads inside the pure modules. Same inputs, settings and decisions file give the same output (D26).
 - Re-runs recompute the whole timeline; expensive earlier steps remain cached by the existing resume-safe steps (D26).

@@ -102,6 +102,87 @@ python run_review_correction.py
 
 Output: `Exports/Master_Aligned_Audio.otio` — import directly into DaVinci Resolve.
 
+#### Chain timeline (`run_chain_timeline.py`)
+
+After steps 1-4 (it reads `Data/segment_alignments.pkl`, `Data/segment_metadata.pkl`,
+`Data/alignment_debug.pkl`, `Data/master_database.pkl`, `Meta/Raw_Results/*.json` and
+`RECORDINGS/`), the chain timeline places every recording whole, in script order: takes
+of the same lines are stacked and aligned on a shared word, continuations are joined
+end to end, and recordings it cannot place are listed as unknown (see `docs/design.md`).
+
+```bash
+python run_chain_timeline.py [--fps 24] [--format otio|xmeml|both] [--markers]
+    [--tighten-pause SECONDS] [--decisions FILE] [--previous-run FILE]
+    [--out-dir Exports] [--debug-dir Meta/Debug] [--allow-fallback-durations]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--fps` | `24` | frame rate of the exported timeline |
+| `--format {otio,xmeml,both}` | `otio` | OTIO for DaVinci Resolve, xmeml for Premiere Pro, or both |
+| `--markers` | off | add a marker at every break (master words no recording covers) |
+| `--tighten-pause SECONDS` | off (butt-join) | a join's first spoken word starts this many seconds after its predecessor's speech end, never later than the butt-join |
+| `--decisions FILE` | none | a person's placement choices (below), applied on this run |
+| `--previous-run FILE` | none | an earlier `chain_starts.json`; the report lists recordings that moved |
+| `--out-dir` | `Exports` | where the timeline files go |
+| `--debug-dir` | `Meta/Debug` | where the report and starts file go |
+| `--allow-fallback-durations` | off | export even when ffprobe cannot confirm a file's length (clips may be shorter than their files); without it such a run fails before writing |
+
+The decisions file is JSON keyed by **bare file names** (no `RECORDINGS/` prefix). Each
+value is `"unknown"` or a master-script word position, `last_word` optional (defaults
+to `first_word`):
+
+```json
+{
+  "New Recording 245.m4a": "unknown",
+  "New Recording 262.m4a": {"first_word": 1000, "last_word": 1003}
+}
+```
+
+A decided position whose words hold none of the recording's matched words is joined
+after the recording that ends just before it in the script (a warning says so).
+
+Outputs (written all-or-nothing; earlier files stay if a write fails):
+
+| File | Where | Content |
+|---|---|---|
+| `Chain_Aligned_Audio.otio` | `--out-dir` | the timeline for DaVinci Resolve (`--format otio` or `both`) |
+| `Chain_Aligned_Audio_Premiere.xml` | `--out-dir` | the timeline for Premiere Pro (`--format xmeml` or `both`) |
+| `chain_report.txt` | `--debug-dir` | review report: NOTES, unknown recordings, ignored stray segments, breaks, warnings, likely best takes, moves since the previous run, export summary |
+| `chain_starts.json` | `--debug-dir` | bare file name -> timeline start in seconds (use it as the next `--previous-run`) |
+
+Unknown recordings sit after the placed ones on a last track named `Unused`.
+
+**Recording order caveat:** when two recordings start on the same script word, the
+recording order decides which one is the alignment reference, and that order comes
+from the audio files' creation times (then the file name). Copying `RECORDINGS/` can
+reset creation times and so move takes. On platforms without a file creation time
+(other than Windows), the order is the file name and the report's NOTES say so.
+
+The chain runner never writes `Exports/Master_Aligned_Audio*` or any other Phase 1
+output; it only reads the pickles.
+
+#### Tests and the evaluation tool
+
+```bash
+python -m pytest tests -q
+```
+
+Tests that need the local data in `Data/` and `Meta/` skip when it is absent. Tests
+that read the editor's DaVinci Resolve files need the environment variable
+`WHISPERX_DRT_DIR` set to the folder holding `PROJECT_VOICELINES_TEST.drt` and
+`PROJECT_VOICELINES_FINAL.drt`; without it they skip.
+
+`tools/evaluate_against_editor.py` scores the editor's two timelines and the chain
+output on the same rules and writes `docs/evaluation.md`:
+
+```bash
+python -m tools.evaluate_against_editor --test <TEST.drt> --final <FINAL.drt> --out docs/evaluation.md
+```
+
+`--test` and `--final` are required. Add `--placeholder-paths` to show `<path to ...>`
+instead of your local paths in the document's re-run command.
+
 Every stage writes a `.pkl` to `Data/` and a mirrored, human-readable `.json`/`.txt`
 report to `Meta/Debug/`. If a stage's output looks wrong, read the debug report first —
 not the pickle.

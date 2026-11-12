@@ -205,7 +205,7 @@ Unknown recordings (placed at the end, D16): 1.
 From the repository root:
 
 ```
-.venv/Scripts/python.exe tools/evaluate_against_editor.py --test C:/Users/huzai/Downloads/PROJECT_VOICELINES_TEST.drt --final C:/Users/huzai/Downloads/PROJECT_VOICELINES_FINAL.drt --out docs/evaluation.md
+.venv/Scripts/python.exe tools/evaluate_against_editor.py --test <path to PROJECT_VOICELINES_TEST.drt> --final <path to PROJECT_VOICELINES_FINAL.drt> --out docs/evaluation.md
 ```
 
 Every number above is produced by this command; the tool reads the two .drt files (through `utils/drt_reader.py`), `Data/*.pkl`, `Meta/Raw_Results` and `RECORDINGS/`, and writes only the `--out` file.

@@ -21,3 +21,21 @@ Domain terms for the master-script alignment and timeline export work.
 **Overlap**: Two placed recordings whose spans on the timeline intersect. Overlapping recordings must sit on different tracks.
 
 **Timeline export**: Writing the timeline to an editing-software interchange file (OpenTimelineIO first, targeting DaVinci Resolve, Premiere Pro and other editors).
+
+**Evidence**: What the matcher found for one recording: its placement status (`placed` or `unknown`), the master-script words it covers (first and last word), the matched words that may anchor it, ignored stray segments and, when undecided, its tied candidate spans. A person's decision replaces it entirely.
+
+**Take**: A recording that shares at least one matched master-script word with an already placed recording. It is aligned so that the shared word is spoken at the same moment in both, and it stacks on another track.
+
+**Stacked takes**: Two or more placed takes whose script ranges and timeline spans both overlap, shown on separate tracks. The report marks the likely best take of each stack by confidence; the mark is informational and moves no clip.
+
+**Join**: A recording that shares no matched word with any placed recording. It follows its predecessor, the placed recording whose script range ends nearest before it, starting at the predecessor's file end (butt-join) or, with tightening, a set pause after the predecessor's speech end.
+
+**Break**: Master-script words that no recording covers, skipped where a join follows its predecessor. A break is reported (and optionally marked on the timeline) but adds no time to the timeline.
+
+**Speech guard**: The rule that the spoken words of two unrelated recordings (sharing no matched word) never overlap on the timeline: a recording that would overlap is moved later, with a warning. Silent edges may overlap.
+
+**Unknown recording**: A recording the chain timeline cannot place by script position (no clear region, a tie, no usable anchor, nothing to follow, or a zero-length file). It is listed in the report with its reason and placed after all placed recordings on the Unused track, never guessed (a zero-length file is listed but not exported).
+
+**Unused track**: The last timeline track, named `Unused`, holding the unknown recordings back to back after the end of the placed recordings.
+
+**Decisions file**: A JSON file of a person's placement choices, keyed by bare file name: `"unknown"` or `{"first_word": N, "last_word": M}`. It is applied on the next run and beats every automatic rule.

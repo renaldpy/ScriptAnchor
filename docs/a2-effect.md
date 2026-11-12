@@ -38,5 +38,5 @@
 
 ## Would run_phase1.py output differ from the October 23 baseline?
 
-No for placement timing: no start time or track changes, so the exported clips (OTIO/XMEML) and the speaking rate would be identical in this in-memory comparison. Only the master extent (master_first_word/master_last_word) of 55 recording(s) differs, which appears in no exported coordinate.
+No for placement timing: no start time or track changes, so the clip positions in the exports (OTIO/XMEML) and the speaking rate would be identical in this in-memory comparison. The master extent (master_first_word/master_last_word) of 55 recording(s) differs, and it is written into the Phase 1 .otio clip metadata (whisperx_alignment.master_first_word/master_last_word), so the metadata of those 55 clip(s) WOULD change after a matcher re-run. Today's outputs are unaffected because the pickles were not rebuilt.
 Unverified: a real rebuild with the matcher (assumed to leave tracebacks unchanged, since refine_boundary runs after alignment), and the bytes of the regenerated export files.
