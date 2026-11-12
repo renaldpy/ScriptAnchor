@@ -27,6 +27,7 @@ Meta/Raw_Results, RECORDINGS/* (durations, creation times). Writes only the
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import statistics
 import sys
@@ -69,6 +70,16 @@ GUARD_RE = re.compile(
     r"(?P<others>.+) \((?P<kind>take, its shared-word alignment was given up|join)\)$"
 )
 TAKE_KIND = "take, its shared-word alignment was given up"
+NEAR_MARGIN = 0.1               # "just misses" the butt-join tolerance
+FAR_GAP = 10.0                  # further than this from the file end: not a join
+TRIM_LIMIT = 0.5                # a clip this much shorter than its file is a clear trim
+BIN = 0.5                       # histogram bin of signed start differences (s)
+GROUP_GAP = 1.0                 # sorted differences further apart start a new group
+NEAR_BUTT = "butt-join, within 0.1 s of the tolerance"
+FAR_JOIN = "far from any join (e.g. parked at the end)"
+NEITHER = "neither"
+FRAME = 1 / 24                  # editor clip lengths are rounded to frames
+PAUSE_FIT = "fits a pause of"
 
 
 # ================================================================== data types
@@ -128,6 +139,13 @@ class StartDiffStats:
     max: float
     within: dict[float, int]
     outliers: tuple[tuple[str, float, float, float], ...]
+    raw_median: float
+    raw_within: dict[float, int]
+    histogram: tuple[tuple[float, int], ...]
+    groups: int
+    group_runs: int
+    group_sizes: tuple[int, ...]
+    group_centres: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -184,6 +202,9 @@ class Evaluation:
     test_contents: TestContents
     guard_moves: tuple[GuardMove, ...]
     unknowns: tuple[tuple[str, str, tuple], ...]
+    track_ranges: dict[str, tuple[int, int]]
+    stack_group_counts: dict[str, int]
+    test_in_final: int
 
 
 # ================================================================== pure parts
@@ -299,14 +320,44 @@ def deciles(values: Sequence[float]) -> list[float]:
     return [percentile(values, q) for q in DECILES]
 
 
+def _histogram(values: Sequence[float]) -> tuple[tuple[float, int], ...]:
+    """Counts of signed values in BIN-wide bins, empty bins included."""
+    bins = [math.floor(v / BIN + 1e-9) for v in values]
+    return tuple((k * BIN, bins.count(k)) for k in range(min(bins), max(bins) + 1))
+
+
+def _group_labels(diffs: Mapping[str, float]) -> dict[str, int]:
+    """Group sorted differences; a gap > GROUP_GAP starts a new group."""
+    ordered = sorted(diffs, key=lambda n: (diffs[n], n))
+    labels: dict[str, int] = {}
+    group = 0
+    for prev, name in zip([None, *ordered], ordered):
+        if prev is not None and diffs[name] - diffs[prev] > GROUP_GAP:
+            group += 1
+        labels[name] = group
+    return labels
+
+
+def _group_fields(diffs: Mapping[str, float], a: Mapping[str, float]) -> dict:
+    labels = _group_labels(diffs)
+    count = max(labels.values()) + 1
+    in_time = [labels[n] for n in sorted(diffs, key=lambda n: (a[n], n))]
+    runs = 1 + sum(1 for x, y in zip(in_time, in_time[1:]) if x != y)
+    members = [[diffs[n] for n in diffs if labels[n] == g] for g in range(count)]
+    return dict(groups=count, group_runs=runs,
+                group_sizes=tuple(len(m) for m in members),
+                group_centres=tuple(statistics.median(m) for m in members))
+
+
 def start_difference_stats(a: Mapping[str, float],
                            b: Mapping[str, float]) -> StartDiffStats:
-    """|(b - a) - median(b - a)| over common names: structure, not position."""
+    """Raw |b - a| and |(b - a) - median(b - a)| over common names, plus shape."""
     common = sorted(a.keys() & b.keys())
     diffs = {n: b[n] - a[n] for n in common}
     offset = statistics.median(diffs.values())
     resid = {n: abs(d - offset) for n, d in diffs.items()}
     values = list(resid.values())
+    raw = [abs(d) for d in diffs.values()]
     top = sorted(common, key=lambda n: (-resid[n], n))[:TOP_OUTLIERS]
     return StartDiffStats(
         common=len(common), median_offset=offset,
@@ -314,6 +365,10 @@ def start_difference_stats(a: Mapping[str, float],
         max=max(values),
         within={w: sum(1 for v in values if v <= w) for w in WITHIN},
         outliers=tuple((n, a[n], b[n], resid[n]) for n in top),
+        raw_median=statistics.median(raw),
+        raw_within={w: sum(1 for v in raw if v <= w) for w in WITHIN},
+        histogram=_histogram(list(diffs.values())),
+        **_group_fields(diffs, a),
     )
 
 
@@ -378,6 +433,39 @@ def length_mismatches(clips: Sequence[ScoredClip],
                  for c in clips if c.recording_file in facts
                  and abs((c.end - c.start) - facts[c.recording_file].duration) > tol)
 
+
+def split_trims(found: Sequence[tuple[str, float, float]]) -> tuple[tuple, tuple]:
+    """(clear trims: clip shorter by >= TRIM_LIMIT, the other mismatches)."""
+    trims = tuple(m for m in found if m[2] - m[1] >= TRIM_LIMIT)
+    return trims, tuple(m for m in found if m not in trims)
+
+
+def stack_groups(pairs: Sequence[tuple]) -> int:
+    """Connected groups of stacked takes (pairs inside a group share clips)."""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            x = parent[x]
+        return x
+
+    for a, b in pairs:
+        parent[find(a.recording_file)] = find(b.recording_file)
+    return len({find(x) for x in list(parent)})
+
+
+def explain_join(gap: JoinGap, pauses: Sequence[float] = PAUSES,
+                 tolerance: float = JOIN_TOLERANCE) -> str:
+    """Category of a join further than `tolerance` from the predecessor's file end."""
+    if abs(gap.file_gap) > FAR_GAP:
+        return FAR_JOIN
+    if abs(gap.file_gap) <= tolerance + NEAR_MARGIN:
+        return NEAR_BUTT
+    fits = [p for p in pauses
+            if gap.speech_gap is not None and abs(gap.speech_gap - p) <= tolerance]
+    if fits:
+        return PAUSE_FIT + " " + ", ".join(f"{p:g}" for p in fits) + " s"
+    return NEITHER
 
 def order_break_pairs(clips: Sequence[ScoredClip],
                       facts: Mapping[str, RecordingFacts]) -> tuple[tuple[str, str], ...]:
@@ -471,6 +559,11 @@ def _starts(clips: Iterable[TimelineClip]) -> dict[str, float]:
     return {c.recording_file: c.start for c in clips}
 
 
+def _track_range(clips: Iterable[TimelineClip]) -> tuple[int, int]:
+    tracks = [c.track for c in clips if not c.is_unknown]
+    return min(tracks), max(tracks)
+
+
 def _off_time(gaps: Sequence[JoinGap]) -> tuple[JoinGap, ...]:
     return tuple(g for g in gaps if abs(g.file_gap) > JOIN_TOLERANCE)
 
@@ -486,6 +579,7 @@ def evaluate(test_path: Path, final_path: Path) -> Evaluation:
         k: {p: score_timeline(scored[k], pipe.facts, names, RuleSettings(tighten_pause=p))
             for p in PAUSES} for k in ("FINAL", "new")}
     gaps = {k: join_gaps(scored[k], pipe.facts) for k in ("FINAL", "new")}
+    pairs = {k: stacked_pairs(v, pipe.facts) for k, v in clips.items()}
     return Evaluation(
         total_recordings=len(names),
         clip_counts={k: len(v) for k, v in clips.items()},
@@ -498,13 +592,15 @@ def evaluate(test_path: Path, final_path: Path) -> Evaluation:
         order_breaks={k: order_break_pairs(v, pipe.facts) for k, v in scored.items()},
         unmatched={"TEST": test.unmatched, "FINAL": final.unmatched},
         structure=start_difference_stats(_starts(final.clips), _starts(pipe.clips)),
-        track_order={k: track_order_stats(stacked_pairs(v, pipe.facts), pipe.ranks)
-                     for k, v in clips.items()},
+        track_order={k: track_order_stats(v, pipe.ranks) for k, v in pairs.items()},
         joins={k: join_shares(v) for k, v in gaps.items()},
         off_joins={k: _off_time(v) for k, v in gaps.items()},
         test_contents=contents_of_test_file(final.clips, test.clips, pipe.facts),
         guard_moves=guard_moves(pipe.warnings),
         unknowns=pipe.unknowns,
+        track_ranges={k: _track_range(v) for k, v in clips.items()},
+        stack_group_counts={k: stack_groups(v) for k, v in pairs.items()},
+        test_in_final=len(_starts(test.clips).keys() & _starts(final.clips).keys()),
     )
 
 
@@ -556,6 +652,10 @@ def _summary(e: Evaluation) -> list[str]:
     jf = e.joins["FINAL"]
     return [
         "## Summary", "",
+        "- The new output was built to follow these five rules, so its higher scores "
+        "are expected by construction and do not show that it is better than the "
+        "editor's timelines; the editor's counts are a reference for how one "
+        "person's hand edit relates to the rules.",
         f"- Rule scores, new output vs editor FINAL: order breaks {n.script_order_breaks} "
         f"vs {f.script_order_breaks}; takes aligned {n.takes_aligned}/{n.takes_total} vs "
         f"{f.takes_aligned}/{f.takes_total}; joins on time {n.joins_on_time}/{n.joins_total} "
@@ -604,6 +704,11 @@ def _method(e: Evaluation) -> list[str]:
         "joins, 0.05 s for speech overlap and file length, `tighten_pause=None`). "
         f"`all_recordings` is the list of all {e.total_recordings} recordings for every "
         "timeline.", "",
+        "The new output was built to follow exactly these rules (script order, "
+        "first-shared-word alignment of takes, butt-joins, the speech guard, whole "
+        "files), so its higher scores are expected by construction and are not "
+        "evidence that it is better than the editor's timelines. The editor's counts "
+        "are a reference for how one person's hand edit relates to the rules.", "",
         "Positions in the editor's files are **not a target** (D9, D10, D27). The "
         "editor's timeline is one subjective result of one person; the comparison "
         "is on rules (order, stacking, joining, whole files), never on start times. "
@@ -622,6 +727,27 @@ def _rule_details(e: Evaluation) -> list[str]:
     return lines
 
 
+def _frames(seconds: float) -> str:
+    return f"{seconds:.3f} s, about {seconds / FRAME:.1f} frames"
+
+
+def _whole_files(e: Evaluation) -> list[str]:
+    """Clips shorter than their file: clear trims apart from frame-sized gaps."""
+    lines = ["Whole files, split by size:", ""]
+    for key in TIMELINES:
+        trims, small = split_trims(e.length_mismatches[key])
+        trim_text = ", ".join(f"{n} (short by {_frames(d - c)})"
+                              for n, c, d in trims) or "none"
+        small_text = ", ".join(f"{n} (short by {_frames(d - c)})"
+                               for n, c, d in small) or "none"
+        lines.append(f"- {key}: clear trims (shorter by {TRIM_LIMIT:g} s or more): "
+                     f"{trim_text}. Shorter by less: {small_text}.")
+    lines += ["", "A difference of a few frames may be frame rounding or codec priming, "
+              "not an editorial cut (the project rule is never to cut audio); only the "
+              "clear trims look like a deliberate shortening.", ""]
+    return lines
+
+
 def _rules_section(e: Evaluation) -> list[str]:
     missing = e.scores["TEST"].unaccounted
     lines = ["## Rule scores (D11)", "", render_rule_table(e.scores), "",
@@ -630,8 +756,10 @@ def _rules_section(e: Evaluation) -> list[str]:
               for label, text in RULE_READINGS]
     lines += ["", "Details behind the counts:", "", *_rule_details(e), "",
               "`takes total` counts clip pairs sharing a usable word, so it depends "
-              "only on which recordings are on the timeline: FINAL and new have the "
-              "same recordings; TEST has half of them.", ""]
+              "only on which recordings are on the timeline: "
+              f"FINAL has {e.clip_counts['FINAL']} clips, new {e.clip_counts['new']}, "
+              f"TEST {e.clip_counts['TEST']} (of {e.total_recordings} recordings).", "",
+              *_whole_files(e)]
     return lines
 
 
@@ -646,14 +774,28 @@ def _structure_section(e: Evaluation) -> list[str]:
         "how similar the shapes are; they are not errors.", "",
         f"- Recordings in both FINAL and the new output: {s.common}.",
         f"- Timeline end: FINAL {e.ends['FINAL']:.3f} s, new {e.ends['new']:.3f} s.",
+        f"- Start difference (new minus FINAL), raw: median {_s(s.raw_median)}; "
+        + ", ".join(f"{s.raw_within[w]} within {w:g} s" for w in WITHIN)
+        + f" (of {s.common}).",
         f"- Start difference (new minus FINAL), after removing the median offset "
         f"({s.median_offset:+.3f} s): median {_s(s.median)}, p90 {_s(s.p90)}, "
         f"max {_s(s.max)}; {within} (of {s.common}).",
         "", "Largest differences after removing the offset:", "",
         _table(["Recording", "FINAL start (s)", "new start (s)",
                 "abs(difference - offset) (s)"], rows),
-        "", _outlier_reading(s), "",
+        "", _outlier_reading(s), "", _groups_reading(s), "",
     ]
+
+
+def _groups_reading(s: StartDiffStats) -> str:
+    sizes = ", ".join(str(n) for n in s.group_sizes)
+    centres = ", ".join(f"{c:+.2f}" for c in s.group_centres)
+    shape = ("The distribution looks two-grouped" if s.groups == 2
+             else f"The signed differences fall into {s.groups} group(s)")
+    return (f"{shape}: sorted signed differences split wherever neighbours are more "
+            f"than {GROUP_GAP:g} s apart, giving groups of {sizes} recordings with "
+            f"median differences {centres} s; along the timeline the groups come in "
+            f"{s.group_runs} run(s). One offset cannot describe both groups.")
 
 
 def _outlier_reading(s: StartDiffStats) -> str:
@@ -685,6 +827,22 @@ def _track_verdict(t: TrackOrderStats) -> str:
     return f"agrees with as many of the editor's pairs ({counts})"
 
 
+def _range_text(e: Evaluation) -> str:
+    return ", ".join(f"{k} {lo}-{hi}" for k, (lo, hi) in e.track_ranges.items()
+                     if k != "new")
+
+
+def _lean_text(f: TrackOrderStats) -> str:
+    if f.lower_rank > f.start_rule:
+        return (f"The editor's FINAL file leans the other way: recording rank agrees "
+                f"with {f.lower_rank} of {f.pairs} pairs, start first with {f.start_rule}.")
+    if f.lower_rank < f.start_rule:
+        return (f"The editor's FINAL file agrees more with the current rule: start "
+                f"first with {f.start_rule} of {f.pairs} pairs, recording rank with "
+                f"{f.lower_rank}.")
+    return f"In the editor's FINAL file both rules agree with {f.start_rule} of {f.pairs} pairs."
+
+
 def _track_section(e: Evaluation) -> list[str]:
     f, n = e.track_order["FINAL"], e.track_order["new"]
     header = ["Timeline", "stacked pairs", "lower track = lower recording rank",
@@ -697,7 +855,7 @@ def _track_section(e: Evaluation) -> list[str]:
         "in `engine/chain_report.py`). For each pair on different tracks the table "
         "says which take got the lower track. Recording rank is the runner's "
         "creation-time rank (`order_ranks`). Track numbers in the editor files are "
-        "raw (FINAL 1-9, TEST 1-6) and in the new output they are the plan's track "
+        f"raw ({_range_text(e)}) and in the new output they are the plan's track "
         "index; only the order within a pair is compared.", "",
         _table(header, _track_rows(e)), "",
         f"Answer, from the measured fractions only: on the editor's FINAL file, the "
@@ -709,12 +867,17 @@ def _track_section(e: Evaluation) -> list[str]:
         "of its pairs, not all: its tracks are filled lowest-free-track first, so a "
         "take that starts later can get a lower track that an earlier clip has "
         "already left (pairwise order is a consequence, not the rule itself).", "",
+        f"Not independent evidence: {e.test_contents.same_start_and_track} of TEST's "
+        f"{e.clip_counts['TEST']} clips have the same start and track as in FINAL, so "
+        "TEST largely repeats FINAL. The pairs also come in stack groups: the "
+        f"{f.pairs} FINAL pairs form {e.stack_group_counts['FINAL']} groups of "
+        "connected takes, so they are not independent observations either.", "",
         "**Question for you:** D15 says 'track order follows recording order'. The "
         "implementation uses start time first and recording order only for takes "
         "that start at exactly the same time. Should stacked takes instead be ordered "
         "by recording order first (lower track = recorded earlier), even when the "
-        "earlier recording starts later on the timeline? The editor's FINAL file "
-        "leans the other way (numbers above), but it is one person's result.", "",
+        f"earlier recording starts later on the timeline? {_lean_text(f)} "
+        "It is one person's result.", "",
     ]
 
 
@@ -736,9 +899,6 @@ def _share_rows(e: Evaluation) -> list[list[str]]:
     return rows
 
 
-FAR_GAP = 10.0
-
-
 def _off_joins(e: Evaluation, key: str) -> str:
     return ", ".join(f"{ca.bare_name(g.recording_file)} after "
                      f"{ca.bare_name(g.predecessor)} ({g.file_gap:+.2f} s"
@@ -746,26 +906,43 @@ def _off_joins(e: Evaluation, key: str) -> str:
                      for g in e.off_joins[key]) or "none"
 
 
+def _explained(e: Evaluation) -> list[tuple[JoinGap, str]]:
+    return [(g, explain_join(g)) for g in e.off_joins["FINAL"]]
+
+
+def _explain_rows(items: Sequence[tuple[JoinGap, str]]) -> list[list[str]]:
+    return [[ca.bare_name(g.recording_file), f"{g.file_gap:+.2f}",
+             "-" if g.speech_gap is None else f"{g.speech_gap:.2f}", cat]
+            for g, cat in items]
+
+
 def _joins_reading(e: Evaluation) -> str:
     j, s = e.joins["FINAL"], e.scores["FINAL"]
     d = deciles(j.speech_gaps)
     best_small = max(j.tightened[p] for p in PAUSES if p <= 1.0)
     either3 = e.pause_scores["FINAL"][max(PAUSES)].joins_on_time
-    far = sum(1 for g in e.off_joins["FINAL"] if abs(g.file_gap) > FAR_GAP)
+    items = _explained(e)
+    near = sum(1 for _, c in items if c == NEAR_BUTT)
+    far = sum(1 for _, c in items if c == FAR_JOIN)
+    pause = sum(1 for _, c in items if c.startswith(PAUSE_FIT))
+    neither = [ca.bare_name(g.recording_file) for g, c in items if c == NEITHER]
+    tail = f" ({', '.join(neither)}; R4, still open)." if neither else "."
     return (
         f"Reading: in FINAL, {_pct(j.butt, j.total)} of the joins start within "
-        f"0.5 s of the predecessor's file end, so butt-joining explains most of them "
+        f"0.5 s of the predecessor's file end, so butt-joining agrees with most of them "
         f"(rule score {s.joins_on_time} / {s.joins_total}). The speech-to-speech gap on "
         f"joins runs from {d[0]:.2f} s (p10) to {d[-1]:.2f} s (p90), median "
         f"{statistics.median(j.speech_gaps):.2f} s. For a butt-join this gap is just "
         f"the two files' own silent edges; whether the editor meant a pause is not known. "
         f"A fixed pause of 1 s or less fits at most {best_small} join(s). A 2-3 s pause "
-        f"fits more, but mostly joins butt-join already explains: butt-join or a 3 s "
-        f"pause together explain {either3} / {j.total}, {either3 - j.butt} more than "
-        f"butt-join alone. Of the {j.total - j.butt} FINAL joins further than 0.5 s "
-        f"from the file end, {far} is/are far from any join (a recording placed "
-        f"elsewhere, e.g. parked at the end); the others are within a few seconds and "
-        f"are not explained by either rule (R4, still open)."
+        f"fits more, but mostly joins butt-join already agrees with: butt-join or a 3 s "
+        f"pause together agree with {either3} / {j.total}, {either3 - j.butt} more than "
+        f"butt-join alone. Of the {len(items)} FINAL joins further than 0.5 s from the "
+        f"file end, {near} miss the butt-join tolerance by {NEAR_MARGIN:g} s or less, "
+        f"{pause} fit a pause from the tested list (each join is counted once, in the "
+        f"first category that applies), {far} is/are far from any "
+        f"join (a recording placed elsewhere, e.g. parked at the end) and "
+        f"{len(neither)} fit neither rule" + tail
     )
 
 
@@ -774,9 +951,10 @@ def _joins_section(e: Evaluation) -> list[str]:
         "## Joins (R4)", "",
         "A join is what `timeline_rules` counts: a clip that shares no usable word "
         "with any clip placed before it (by speech start) and has a script-earlier "
-        "predecessor. This is narrower than gap-analysis section 8 (132 recordings "
-        "with any script-earlier clip): clips that partly re-read earlier lines count "
-        "as takes here, not as joins.", "",
+        "predecessor. This is narrower than gap-analysis section 8 (quoted from earlier "
+        "analysis, not recomputed by this tool: 132 recordings with any script-earlier "
+        "clip): clips that partly re-read earlier lines count as takes here, not as "
+        "joins.", "",
         "Speech-to-speech gap on joins (s), deciles:", "",
         _table(["Timeline", "joins with speech", *[f"p{q}" for q in DECILES]],
                _decile_rows(e)), "",
@@ -786,6 +964,11 @@ def _joins_section(e: Evaluation) -> list[str]:
                _share_rows(e)), "",
         f"FINAL joins more than 0.5 s from the file end: {_off_joins(e, 'FINAL')}.", "",
         f"New-output joins more than 0.5 s from the file end: {_off_joins(e, 'new')}.", "",
+        "Each FINAL join further than 0.5 s from the file end, with the category it "
+        "falls in (offset = start minus predecessor's file end; speech gap = "
+        "speech-to-speech gap):", "",
+        _table(["Recording", "offset from file end (s)", "speech gap (s)", "category"],
+               _explain_rows(_explained(e))), "",
         _joins_reading(e), "",
     ]
 
@@ -816,7 +999,9 @@ def _contents_section(e: Evaluation) -> list[str]:
     same_order = c.runs_by_time == c.runs_by_script
     return [
         "## What the TEST file contains (R6, A3 follow-up)", "",
-        f"TEST has {c.present} recordings, all of them in FINAL; {c.absent} of "
+        f"TEST has {c.present} recordings, "
+        + ("all of them" if e.test_in_final == c.present else f"{e.test_in_final} of them")
+        + f" in FINAL; {c.absent} of "
         f"FINAL's recordings are not in TEST. {c.same_start_and_track} of TEST's "
         f"clips have the same start and track as in FINAL. TEST ends at "
         f"{e.ends['TEST']:.1f} s.", "",
@@ -858,7 +1043,8 @@ KNOWN_LIMITS = [
     "positions (see `utils/chain_assembly.py`). The track-order fractions above use "
     "the creation times on this machine today.",
     "- **Candidate spans are approximated** from each candidate's own evidence "
-    "(`candidate_span`). `262` is unknown with no tied candidates listed: its best "
+    "(`candidate_span`). Quoted from earlier analysis (not recomputed by this tool): "
+    "`262` is unknown with no tied candidates listed: its best "
     "candidate score is unique; the tie noted in Q5c is between "
     "`alternative_alignments` values. The proposal to use those values as the "
     "candidate score is deferred (not applied).",
@@ -866,7 +1052,8 @@ KNOWN_LIMITS = [
     "the duration; the runner re-probes and fails unless "
     "`--allow-fallback-durations` is given. The facts here use the same corrected "
     "durations, so the 'whole files' rule is only as good as those durations.",
-    "- **`230(1)` is placed by D17**: 'One final chip.' matches master sentence "
+    "- **`230(1)` is placed by D17** (quoted from earlier analysis, not recomputed by "
+    "this tool): 'One final chip.' matches master sentence "
     "915-917 exactly, so the whole-sentence rule places it there, although Q5c "
     "expected it to be tied (that tie was between verification similarities). "
     "Needs your confirmation.",
@@ -879,15 +1066,13 @@ KNOWN_LIMITS = [
 ]
 
 
-def _rerun_section() -> list[str]:
+def rerun_section(args: Sequence[str]) -> list[str]:
+    """The re-run command, built from the arguments actually used."""
     return [
         "## How to re-run", "",
         "From the repository root:", "",
         "```",
-        ".venv/Scripts/python.exe tools/evaluate_against_editor.py "
-        "--test C:/Users/huzai/Downloads/PROJECT_VOICELINES_TEST.drt "
-        "--final C:/Users/huzai/Downloads/PROJECT_VOICELINES_FINAL.drt "
-        "--out docs/evaluation.md",
+        ".venv/Scripts/python.exe tools/evaluate_against_editor.py " + " ".join(args),
         "```", "",
         "Every number above is produced by this command; the tool reads the two .drt "
         "files (through `utils/drt_reader.py`), `Data/*.pkl`, `Meta/Raw_Results` and "
@@ -895,11 +1080,13 @@ def _rerun_section() -> list[str]:
     ]
 
 
-def render_document(e: Evaluation) -> str:
-    parts = [[TITLE, "", "Generated by `tools/evaluate_against_editor.py`.", ""],
+def render_document(e: Evaluation, rerun_args: Optional[Sequence[str]] = None) -> str:
+    args = rerun_args if rerun_args is not None else [
+        "--test", DEFAULT_TEST.as_posix(), "--final", DEFAULT_FINAL.as_posix()]
+    parts =[[TITLE, "", "Generated by `tools/evaluate_against_editor.py`.", ""],
              _summary(e), _method(e), _rules_section(e), _structure_section(e),
              _track_section(e), _joins_section(e), _contents_section(e),
-             _guard_section(e), KNOWN_LIMITS, _rerun_section()]
+             _guard_section(e), KNOWN_LIMITS, rerun_section(args)]
     return "\n".join(line for part in parts for line in part).rstrip() + "\n"
 
 
@@ -918,7 +1105,10 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        text = render_document(evaluate(args.test, args.final))
+        used = ["--test", args.test.as_posix(), "--final", args.final.as_posix()]
+        if args.out is not None:
+            used += ["--out", args.out.as_posix()]
+        text = render_document(evaluate(args.test, args.final), used)
     except (OSError, ValueError) as exc:
         print(f"EVALUATION FAILED\n{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

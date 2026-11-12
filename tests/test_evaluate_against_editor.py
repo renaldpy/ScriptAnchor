@@ -107,6 +107,22 @@ def test_track_order_counts_start_ties():
     pairs = [(ev.TimelineClip("A", 0, 5, 1), ev.TimelineClip("B", 0, 5, 2))]
     stats = ev.track_order_stats(pairs, {"A": 1, "B": 0})
     assert stats.start_ties == 1 and stats.earlier_start == 0 and stats.lower_rank == 0
+    assert stats.start_rule == 0
+
+
+def test_start_rule_uses_rank_for_exact_ties():
+    pairs = [(ev.TimelineClip("A", 0, 5, 1), ev.TimelineClip("B", 0, 5, 2))]
+    stats = ev.track_order_stats(pairs, {"A": 0, "B": 1})
+    assert stats.start_ties == 1 and stats.earlier_start == 0
+    assert stats.start_rule == 1
+
+
+def test_stack_groups_count_connected_pairs():
+    def c(name):
+        return ev.TimelineClip(name, 0, 1, 1)
+    pairs = [(c("a"), c("b")), (c("b"), c("c")), (c("d"), c("e"))]
+    assert ev.stack_groups(pairs) == 2
+    assert ev.stack_groups([]) == 0
 
 
 # ------------------------------------------------------------ joins
@@ -127,6 +143,48 @@ def test_join_gaps_and_shares():
     shares = ev.join_shares(gaps, pauses=(0.5, 2.0), tolerance=0.5)
     assert shares.butt == 1 and shares.total == 2
     assert shares.tightened == {0.5: 0, 2.0: 1}
+
+
+def test_butt_share_counts_gaps_up_to_the_tolerance_in_both_directions():
+    gaps = [ev.JoinGap(n, "p", fg, None)
+            for n, fg in [("exact", 0.0), ("late", 0.4), ("early", -0.5),
+                          ("just_out", 0.55), ("far", -3.0)]]
+    shares = ev.join_shares(gaps, pauses=(0.5,), tolerance=0.5)
+    assert shares.butt == 3 and shares.total == 5
+
+
+def test_off_time_joins_are_explained_by_category():
+    def g(name, file_gap, speech):
+        return ev.JoinGap(name, "p", file_gap, speech)
+    gaps = [
+        g("near", -0.58, 1.2),          # misses the tolerance by 0.08 s
+        g("pause", -1.71, 0.4),         # fits 0.25 and 0.5 s pauses
+        g("far", 206.96, 210.0),        # parked far away
+        g("neither", 2.33, 5.6),        # fits nothing
+        g("nospeech", 1.5, None),       # no speech gap: neither
+    ]
+    cats = [ev.explain_join(x, pauses=(0.25, 0.5, 3.0), tolerance=0.5) for x in gaps]
+    assert cats == [
+        ev.NEAR_BUTT, "fits a pause of 0.25, 0.5 s", ev.FAR_JOIN, ev.NEITHER, ev.NEITHER,
+    ]
+
+
+def test_length_mismatches_split_trims_from_small_differences():
+    facts = {"a": _facts(0, 1, duration=22.101), "b": _facts(2, 3, duration=6.571),
+             "c": _facts(4, 5, duration=5.0)}
+    clips = [ScoredClip("a", 0.0, 19.542), ScoredClip("b", 0.0, 6.5),
+             ScoredClip("c", 0.0, 5.0)]
+    found = ev.length_mismatches(clips, facts)
+    trims, small = ev.split_trims(found)
+    assert [n for n, *_ in trims] == ["a"]
+    assert [n for n, *_ in small] == ["b"]
+
+
+def test_rerun_command_uses_the_given_paths():
+    lines = ev.rerun_section(["--test", "X/t.drt", "--final", "Y/f.drt",
+                              "--out", "Z/e.md"])
+    text = " ".join(lines)
+    assert "--test X/t.drt --final Y/f.drt --out Z/e.md" in text
 
 
 def test_percentile_and_deciles():
@@ -150,6 +208,11 @@ def test_start_difference_removes_median_offset():
     assert stats.max == pytest.approx(1.75)
     assert stats.within == {0.5: 3, 2.0: 4, 5.0: 4}
     assert stats.outliers[0] == ("w", 30.0, 37.0, pytest.approx(1.75))
+    assert stats.raw_median == pytest.approx(5.25)
+    assert stats.raw_within == {0.5: 0, 2.0: 0, 5.0: 2}
+    assert stats.histogram == ((5.0, 2), (5.5, 1), (6.0, 0), (6.5, 0), (7.0, 1))
+    assert stats.groups == 2
+    assert stats.group_runs == 2
 
 
 # ------------------------------------------------------------ guard warnings
@@ -215,6 +278,8 @@ def test_rule_scores_for_test_and_final_files(evaluation):
     assert evaluation.unmatched == {"TEST": (), "FINAL": ()}
     assert evaluation.joins["FINAL"].total == scores["FINAL"].joins_total
     assert evaluation.joins["new"].total == scores["new"].joins_total
+    for key in ("TEST", "FINAL", "new"):
+        assert len(evaluation.order_breaks[key]) == scores[key].script_order_breaks
 
 
 def test_evaluation_does_not_write_outside_the_given_paths(tmp_path, monkeypatch):
