@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Resolve conflict — ScriptAnchor</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="conflicts-page">
+  <main class="conflicts-detail-panel">
+    <p><a class="btn-secondary" href="/conflicts">&larr; All conflicts</a></p>
+    <h1>Words {{ group.first_word }}–{{ group.last_word }}</h1>
+    <p class="review-intro">
+      Click a word to cycle it to the next recording. Every word must be
+      assigned to exactly one recording before saving.
+    </p>
+
+    <ul class="conflicts-legend">
+      {% for rf in recording_files %}
+      <li class="conflicts-legend-item" data-recording-index="{{ loop.index0 }}">
+        <span class="conflicts-legend-swatch"></span>{{ rf }}
+        <audio class="recording-player" data-src="/conflicts/{{ group.id|urlencode }}/preview/{{ rf|urlencode }}"
+               preload="none" controls></audio>
+      </li>
+      {% endfor %}
+    </ul>
+
+    <div id="word-strip" class="conflicts-word-strip"
+         data-group-id="{{ group.id }}"
+         data-first-word="{{ group.first_word }}"
+         data-recordings='{{ recording_files|list|tojson }}'>
+      {% for word in words %}
+      <button type="button" class="conflicts-word" data-word-index="{{ loop.index0 }}"
+              data-recording="{{ word_recording[loop.index0] or '' }}">{{ word }}</button>
+      {% endfor %}
+    </div>
+
+    <button id="conflicts-save" class="run-btn">Save decision</button>
+    <p id="conflicts-save-status" class="review-intro"></p>
+  </main>
+
+  <script>
+    (function () {
+      var strip = document.getElementById('word-strip');
+      var recordings = JSON.parse(strip.dataset.recordings);
+      var firstWord = parseInt(strip.dataset.firstWord, 10);
+
+      strip.querySelectorAll('.conflicts-word').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var current = recordings.indexOf(btn.dataset.recording);
+          var next = recordings[(current + 1) % recordings.length];
+          btn.dataset.recording = next;
+          btn.className = 'conflicts-word conflicts-word--r' + recordings.indexOf(next);
+        });
+      });
+
+      document.getElementById('conflicts-save').addEventListener('click', function () {
+        var words = Array.from(strip.querySelectorAll('.conflicts-word'));
+        var assignments = [];
+        words.forEach(function (btn, index) {
+          var recording = btn.dataset.recording;
+          var last = assignments[assignments.length - 1];
+          if (last && last.recording_file === recording) {
+            last.master_last_word = firstWord + index;
+          } else {
+            assignments.push({
+              master_first_word: firstWord + index,
+              master_last_word: firstWord + index,
+              recording_file: recording,
+            });
+          }
+        });
+        fetch(window.location.pathname + '/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(assignments),
+        }).then(function (res) {
+          document.getElementById('conflicts-save-status').textContent =
+            res.ok ? 'Saved.' : 'Save failed — every word must be assigned.';
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

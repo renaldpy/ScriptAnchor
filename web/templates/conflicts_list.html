@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Overlap conflicts — ScriptAnchor</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="conflicts-page">
+  <main class="conflicts-list-panel">
+    <h1>Overlap conflicts</h1>
+    <p class="review-intro">
+      {{ groups|length }} place(s) where two or more recordings cover the same
+      master-script words. Resolve one to pick, word by word, which recording
+      supplies it in the refined export.
+    </p>
+    {% if groups %}
+    <table class="conflicts-table">
+      <thead>
+        <tr><th>Words</th><th>Recordings</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for g in groups %}
+        <tr>
+          <td>{{ g.first_word }}–{{ g.last_word }} ({{ g.last_word - g.first_word + 1 }} words)</td>
+          <td>{{ g.recording_files|length }} recordings</td>
+          <td>
+            {% if g.resolved %}
+            <span class="nav-status nav-status--ok">resolved</span>
+            {% else %}
+            <span class="nav-status nav-status--warn">unresolved</span>
+            {% endif %}
+          </td>
+          <td><a class="btn-secondary" href="/conflicts/{{ g.id|urlencode }}">Review</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="review-intro">No overlaps detected.</p>
+    {% endif %}
+  </main>
+</body>
+</html>
