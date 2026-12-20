@@ -15,7 +15,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Optional
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
@@ -47,6 +47,7 @@ from utils.conflict_decisions_file import (
     ConflictDecision,
     load_conflict_decisions,
     save_conflict_decision,
+    validate_assignments,
 )
 from utils.models import SegmentAlignment, TranscriptCorrection
 from utils.phase1_inputs import load_by_id
@@ -390,6 +391,21 @@ def _default_assignments(
     return assignments
 
 
+def _resolve_assignments(
+    group: ConflictGroup, decision: Optional[ConflictDecision], alignments: list[SegmentAlignment]
+) -> list[ConflictAssignment]:
+    """The saved decision, unless the segment alignment re-ran since it was
+    saved and the group's word span no longer matches it (stale) -- then
+    the display default, same as an unresolved conflict."""
+    if decision is not None:
+        try:
+            validate_assignments(decision.assignments, group.first_word, group.last_word)
+            return list(decision.assignments)
+        except ValueError:
+            pass
+    return _default_assignments(group, alignments)
+
+
 def _conflict_group_listing(
     groups: list[ConflictGroup], decisions: dict[str, ConflictDecision]
 ) -> list[dict]:
@@ -471,18 +487,23 @@ async def conflicts_detail(request: Request, group_id: str):
 
     decisions = load_conflict_decisions(CONFLICT_DECISIONS_FILE)
     decision = decisions.get(group_id)
-    assignments = list(decision.assignments) if decision else _default_assignments(group, alignments)
+    assignments = _resolve_assignments(group, decision, alignments)
+
     words = [database.id_to_word[wid]
              for wid in database.master_word_ids[group.first_word:group.last_word + 1]]
     word_recording = [None] * len(words)
     for a in assignments:
         for word in range(a.master_first_word, a.master_last_word + 1):
             word_recording[word - group.first_word] = a.recording_file
+    word_recording_index = [
+        group.recording_files.index(r) if r is not None else None for r in word_recording
+    ]
 
     return templates.TemplateResponse(
         request, "conflicts_detail.html",
         context={
             "group": group, "words": words, "word_recording": word_recording,
+            "word_recording_index": word_recording_index,
             "recording_files": group.recording_files,
         },
     )

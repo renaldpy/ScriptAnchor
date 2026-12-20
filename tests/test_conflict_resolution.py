@@ -75,3 +75,105 @@ def test_apply_conflict_decisions_raises_on_an_unanchored_assignment_boundary():
     with pytest.raises(ValueError):
         apply_conflict_decisions([clip_a, clip_b], [group], {"10:[...]": decision},
                                   {"A": [], "B": []})  # no anchors at all for A
+
+
+def test_apply_conflict_decisions_keeps_clip_portions_outside_the_conflict_span():
+    # A covers words 0-9, B covers words 3-7; only words 3-5 conflict.
+    anchors = {
+        "A": [Anchor(w, float(w), 1.0) for w in range(0, 10)],
+        "B": [Anchor(w, float(w - 3), 1.0) for w in range(3, 8)],
+    }
+    clip_a = _audio_clip("A", 0.0, 10.0, 0.0)
+    clip_b = _audio_clip("B", 0.0, 5.0, 3.0)
+    group = ConflictGroup("3:[...]", 3, 5, ("A", "B"))
+    decision = ConflictDecision((ConflictAssignment(3, 5, "A"),))
+
+    result = apply_conflict_decisions([clip_a, clip_b], [group], {"3:[...]": decision}, anchors)
+
+    a_clips = sorted((c for c in result if c.recording_file == "A"), key=lambda c: c.timeline_start)
+    assert [(c.timeline_start, c.timeline_end) for c in a_clips] == [
+        (0.0, 3.0), (3.0, 6.0), (6.0, 10.0),
+    ]
+    b_clips = [c for c in result if c.recording_file == "B"]
+    assert [(c.timeline_start, c.timeline_end, c.source_start, c.source_end) for c in b_clips] == [
+        (6.0, 8.0, 3.0, 5.0),
+    ]
+
+
+def test_apply_conflict_decisions_handles_two_resolved_conflicts_sharing_a_recording():
+    anchors = {
+        "A": [Anchor(w, float(w), 1.0) for w in range(0, 100)],
+        "B": [Anchor(w, float(w), 1.0) for w in range(0, 100)],
+    }
+    clip_a = _audio_clip("A", 0.0, 100.0, 0.0)
+    clip_b = _audio_clip("B", 0.0, 100.0, 0.0)
+    group1 = ConflictGroup("10:[...]", 10, 12, ("A", "B"))
+    group2 = ConflictGroup("50:[...]", 50, 52, ("A", "B"))
+    decisions = {
+        "10:[...]": ConflictDecision((ConflictAssignment(10, 12, "A"),)),
+        "50:[...]": ConflictDecision((ConflictAssignment(50, 52, "B"),)),
+    }
+
+    result = apply_conflict_decisions(
+        [clip_a, clip_b], [group1, group2], decisions, anchors)
+
+    a_at_10 = [c for c in result if c.recording_file == "A" and c.timeline_start == pytest.approx(10.0)]
+    b_at_50 = [c for c in result if c.recording_file == "B" and c.timeline_start == pytest.approx(50.0)]
+    assert len(a_at_10) == 1  # the first decision's clip survives the second decision
+    assert len(b_at_50) == 1
+    assert sum(c.timeline_duration for c in result if c.recording_file == "A") == pytest.approx(97.0)
+    assert sum(c.timeline_duration for c in result if c.recording_file == "B") == pytest.approx(97.0)
+
+
+def test_apply_conflict_decisions_leaves_an_unresolved_conflict_untouched_by_an_unrelated_resolution():
+    anchors = {
+        "A": [Anchor(w, float(w), 1.0) for w in range(0, 100)],
+        "B": [Anchor(w, float(w), 1.0) for w in range(0, 100)],
+        "C": [Anchor(w, float(w), 1.0) for w in range(0, 100)],
+    }
+    clip_a = _audio_clip("A", 0.0, 100.0, 0.0)
+    clip_b = _audio_clip("B", 0.0, 100.0, 0.0)
+    clip_c = _audio_clip("C", 0.0, 100.0, 0.0)
+    resolved_group = ConflictGroup("10:[...]", 10, 12, ("A", "B"))
+    unresolved_group = ConflictGroup("70:[...]", 70, 75, ("A", "C"))
+    decisions = {"10:[...]": ConflictDecision((ConflictAssignment(10, 12, "A"),))}
+
+    result = apply_conflict_decisions(
+        [clip_a, clip_b, clip_c], [resolved_group, unresolved_group], decisions, anchors)
+
+    a_around_70 = [
+        c for c in result
+        if c.recording_file == "A" and c.timeline_start <= 70.0 < c.timeline_end
+    ]
+    assert len(a_around_70) == 1
+    assert a_around_70[0].timeline_end >= 76.0  # words 70-75 still intact on A
+
+
+def test_apply_conflict_decisions_raises_when_missing_anchor_is_not_the_recordings_true_end():
+    # Word 16 is missing from A's anchors, but A has anchors well past it
+    # (up to 24) -- the missing word is a hole, not the recording's end.
+    anchors = {
+        "A": [Anchor(w, float(w), 1.0) for w in range(10, 25) if w != 16],
+        "B": [Anchor(w, float(w - 10), 1.0) for w in range(10, 25)],
+    }
+    clip_a = _audio_clip("A", 10.0, 25.0, 10.0)
+    clip_b = _audio_clip("B", 0.0, 15.0, 10.0)
+    group = ConflictGroup("10:[...]", 10, 15, ("A", "B"))
+    decision = ConflictDecision((ConflictAssignment(10, 15, "A"),))  # needs an anchor for word 16
+    with pytest.raises(ValueError):
+        apply_conflict_decisions([clip_a, clip_b], [group], {"10:[...]": decision}, anchors)
+
+
+def test_apply_conflict_decisions_skips_a_stale_decision_whose_range_no_longer_matches_the_group():
+    anchors = {
+        "A": [Anchor(w, float(w), 1.0) for w in range(10, 20)],
+        "B": [Anchor(w, float(w - 10), 1.0) for w in range(10, 20)],
+    }
+    clip_a = _audio_clip("A", 10.0, 20.0, 10.0)
+    clip_b = _audio_clip("B", 0.0, 10.0, 10.0)
+    group = ConflictGroup("10:[...]", 10, 18, ("A", "B"))  # grew since the decision was saved
+    stale_decision = ConflictDecision((ConflictAssignment(10, 15, "A"),))  # only covers 10-15
+
+    result = apply_conflict_decisions([clip_a, clip_b], [group], {"10:[...]": stale_decision}, anchors)
+
+    assert result == (clip_a, clip_b)

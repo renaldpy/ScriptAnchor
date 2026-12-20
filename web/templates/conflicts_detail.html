@@ -29,7 +29,10 @@
          data-first-word="{{ group.first_word }}"
          data-recordings='{{ recording_files|list|tojson }}'>
       {% for word in words %}
-      <button type="button" class="conflicts-word" data-word-index="{{ loop.index0 }}"
+      {% set idx = word_recording_index[loop.index0] %}
+      <button type="button"
+              class="conflicts-word{{ ' conflicts-word--r' ~ idx if idx is not none else '' }}"
+              data-word-index="{{ loop.index0 }}"
               data-recording="{{ word_recording[loop.index0] or '' }}">{{ word }}</button>
       {% endfor %}
     </div>
