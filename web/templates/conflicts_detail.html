@@ -39,6 +39,15 @@
   </main>
 
   <script>
+    function ensureLoaded(audio) {
+      if (audio.src || !audio.dataset.src) return;
+      audio.src = audio.dataset.src;
+      audio.load(); // preload="none" won't fetch on its own from a src assignment
+    }
+    document.querySelectorAll('.recording-player[data-src]').forEach(function (audio) {
+      audio.addEventListener('play', function () { ensureLoaded(audio); }, { once: true });
+    });
+
     (function () {
       var strip = document.getElementById('word-strip');
       var recordings = JSON.parse(strip.dataset.recordings);

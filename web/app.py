@@ -10,7 +10,10 @@ import json
 import os
 import pickle
 import shutil
+import subprocess
 import sys
+import tempfile
+import uuid
 from pathlib import Path
 from typing import AsyncGenerator
 
@@ -30,8 +33,12 @@ if str(ROOT) not in sys.path:
 
 from engine.collect_unknown_phrases import collect_unknown_phrases
 from engine.conflict_groups import ConflictGroup, group_conflicts
+from engine.conflict_resolution import word_time
 from engine.find_affected_segments import find_affected_segments
+from engine.preview_clip import ffmpeg_trim_args
 from engine.recording_alignment_builder import is_usable_segment_alignment
+from engine.recording_loader import load_all_recordings
+from engine.recording_placement import collect_anchors
 from engine.rebuild_corrected_segments import rebuild_corrected_segments
 from engine.suggest_phrase_correction import best_match
 from engine.transcript_collection_storage import load_transcript_corrections, upsert_correction
@@ -42,12 +49,15 @@ from utils.conflict_decisions_file import (
     save_conflict_decision,
 )
 from utils.models import SegmentAlignment, TranscriptCorrection
+from utils.phase1_inputs import load_by_id
 
 AUTO_CORRECT_THRESHOLD = 0.85
 MASTER_WINDOW = 10  # words of master-script context each side, for display + scoring
 MASTER_DATABASE_FILE = ROOT / "Data" / "master_database.pkl"
 SEGMENT_METADATA_FILE = ROOT / "Data" / "segment_metadata.pkl"
 SEGMENT_ALIGNMENTS_FILE = ROOT / "Data" / "segment_alignments.pkl"
+ALIGNMENT_DEBUG_FILE = ROOT / "Data" / "alignment_debug.pkl"
+RAW_RESULTS_DIR = ROOT / "Meta" / "Raw_Results"
 CONFLICT_DECISIONS_FILE = ROOT / "Data" / "conflict_decisions.json"
 
 # ── App setup ─────────────────────────────────────────────────────────────────
@@ -64,6 +74,7 @@ _done: bool = False
 _error: str | None = None
 _master_script: str = ""
 WORD_COVERAGE_FILE = ROOT / "Meta" / "Debug" / "chain_word_coverage.json"
+_recordings_by_file: dict = {}  # recording_file -> Recording; lazily filled, whole Raw_Results dir is slow to reparse per request
 
 # Review-correction pause (between Stage 2 and Stage 3)
 _awaiting_review: bool = False
@@ -406,6 +417,47 @@ async def conflicts_list(request: Request):
         request, "conflicts_list.html",
         context={"groups": _conflict_group_listing(groups, decisions)},
     )
+
+
+def _recording_by_file(recording_file: str):
+    if recording_file not in _recordings_by_file:
+        for recording in load_all_recordings(str(RAW_RESULTS_DIR)):
+            _recordings_by_file[recording.recording_file] = recording
+    return _recordings_by_file.get(recording_file)
+
+
+@app.get("/conflicts/{group_id:path}/preview/{recording_file:path}")
+async def conflicts_preview(group_id: str, recording_file: str):
+    """Registered before the plain detail route below: both are GET and
+    {group_id:path} is greedy, so if the detail route were tried first it
+    would swallow this URL's whole /preview/... tail as part of group_id."""
+    alignments = _load_pickle(SEGMENT_ALIGNMENTS_FILE)
+    database = _load_pickle(MASTER_DATABASE_FILE)
+    groups = {g.id: g for g in group_conflicts(alignments, len(database.master_word_ids))}
+    group = groups.get(group_id)
+    if group is None or recording_file not in group.recording_files:
+        return HTMLResponse("No such conflict/recording pair", status_code=404)
+
+    recording = _recording_by_file(recording_file)
+    if recording is None:
+        return HTMLResponse(f"No raw transcript for {recording_file}", status_code=404)
+
+    segment_alignments = load_by_id(SEGMENT_ALIGNMENTS_FILE, "segment_id")
+    debug_alignments = load_by_id(ALIGNMENT_DEBUG_FILE, "segment_id")
+    segment_metadata = load_by_id(SEGMENT_METADATA_FILE, "id")
+    anchors, _skipped = collect_anchors(recording, segment_alignments, debug_alignments, segment_metadata)
+
+    start = word_time(anchors, group.first_word)
+    if start is None:
+        return HTMLResponse("No timing available for this recording here", status_code=404)
+    end = word_time(anchors, group.last_word + 1)
+    if end is None:
+        end = recording.duration
+
+    out_path = Path(tempfile.gettempdir()) / f"conflict_preview_{uuid.uuid4().hex}.m4a"
+    args = ffmpeg_trim_args(str(ROOT / recording_file), start, end, str(out_path))
+    subprocess.run(args, check=True, capture_output=True)
+    return FileResponse(str(out_path), media_type="audio/mp4")
 
 
 @app.get("/conflicts/{group_id:path}", response_class=HTMLResponse)
