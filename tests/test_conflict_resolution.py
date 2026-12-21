@@ -149,6 +149,16 @@ def test_apply_conflict_decisions_leaves_an_unresolved_conflict_untouched_by_an_
     assert a_around_70[0].timeline_end >= 76.0  # words 70-75 still intact on A
 
 
+def test_apply_conflict_decisions_raises_a_clear_error_when_a_recording_has_no_anchors_entry_at_all():
+    anchors = {"B": [Anchor(w, float(w - 10), 1.0) for w in range(10, 16)]}  # A is missing entirely
+    clip_a = _audio_clip("A", 10.0, 16.0, 10.0)
+    clip_b = _audio_clip("B", 0.0, 6.0, 10.0)
+    group = ConflictGroup("10:[...]", 10, 15, ("A", "B"))
+    decision = ConflictDecision((ConflictAssignment(10, 15, "A"),))
+    with pytest.raises(ValueError, match="no anchors at all for A"):
+        apply_conflict_decisions([clip_a, clip_b], [group], {"10:[...]": decision}, anchors)
+
+
 def test_apply_conflict_decisions_raises_when_missing_anchor_is_not_the_recordings_true_end():
     # Word 16 is missing from A's anchors, but A has anchors well past it
     # (up to 24) -- the missing word is a hole, not the recording's end.

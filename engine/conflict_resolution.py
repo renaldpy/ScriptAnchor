@@ -85,7 +85,7 @@ def apply_conflict_decisions(
         anchor_clip: Optional[AudioClipPlan] = None
         anchor_recording: Optional[str] = None
         for recording_file in sorted(group.recording_files):
-            recording_anchors = anchors_by_recording[recording_file]
+            recording_anchors = anchors_by_recording.get(recording_file, ())
             source_time = word_time(recording_anchors, group.first_word)
             if source_time is None:
                 continue
@@ -108,7 +108,11 @@ def apply_conflict_decisions(
         new_clips: list[AudioClipPlan] = []
         cursor = start
         for index, assignment in enumerate(assignments):
-            recording_anchors = anchors_by_recording[assignment.recording_file]
+            recording_anchors = anchors_by_recording.get(assignment.recording_file)
+            if recording_anchors is None:
+                raise ValueError(
+                    f"conflict {group.id}: no anchors at all for {assignment.recording_file}"
+                )
             source_start = word_time(recording_anchors, assignment.master_first_word)
             if source_start is None:
                 raise ValueError(
