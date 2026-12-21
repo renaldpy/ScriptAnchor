@@ -13,11 +13,11 @@ from utils.models import SegmentAlignment
 from web.app import _conflict_group_listing, _default_assignments, _resolve_assignments
 
 
-def _alignment(recording_file, master_start, master_end, confidence):
+def _alignment(recording_file, master_start, master_end, confidence, verified=True):
     return SegmentAlignment(
         segment_id=1, recording_file=recording_file,
         master_start=master_start, master_end=master_end, confidence=confidence,
-        candidate_count=1, verified=True, best_candidate=0,
+        candidate_count=1, verified=verified, best_candidate=0,
         word_count=master_end - master_start + 1,
     )
 
@@ -30,6 +30,17 @@ def test_default_assignments_picks_the_single_highest_confidence_recording():
     group = ConflictGroup("10:[...]", 10, 13, ("RECORDINGS/A.m4a", "RECORDINGS/B.m4a"))
     assert _default_assignments(group, alignments) == [
         ConflictAssignment(10, 13, "RECORDINGS/A.m4a"),
+    ]
+
+
+def test_default_assignments_ignores_an_unverified_alignment_even_if_it_has_higher_confidence():
+    alignments = [
+        _alignment("RECORDINGS/A.m4a", 10, 13, 0.99, verified=False),
+        _alignment("RECORDINGS/B.m4a", 10, 13, 0.4),
+    ]
+    group = ConflictGroup("10:[...]", 10, 13, ("RECORDINGS/A.m4a", "RECORDINGS/B.m4a"))
+    assert _default_assignments(group, alignments) == [
+        ConflictAssignment(10, 13, "RECORDINGS/B.m4a"),
     ]
 
 

@@ -369,12 +369,12 @@ def _default_assignments(
     (ties broken by recording_file). This is a display default only --
     the editor can override it; it is never written to disk until they
     save."""
-    by_recording = {a.recording_file: a for a in alignments}
     winners: list[str] = []
     for word in range(group.first_word, group.last_word + 1):
         candidates = [
             a for a in alignments
-            if a.recording_file in group.recording_files
+            if is_usable_segment_alignment(a)
+            and a.recording_file in group.recording_files
             and a.master_start <= word <= a.master_end
         ]
         winner = max(candidates, key=lambda a: (a.confidence, a.recording_file))
@@ -443,7 +443,7 @@ def _recording_by_file(recording_file: str):
 
 
 @app.get("/conflicts/{group_id:path}/preview/{recording_file:path}")
-async def conflicts_preview(group_id: str, recording_file: str):
+async def conflicts_preview(group_id: str, recording_file: str, background_tasks: BackgroundTasks):
     """Registered before the plain detail route below: both are GET and
     {group_id:path} is greedy, so if the detail route were tried first it
     would swallow this URL's whole /preview/... tail as part of group_id."""
@@ -473,6 +473,7 @@ async def conflicts_preview(group_id: str, recording_file: str):
     out_path = Path(tempfile.gettempdir()) / f"conflict_preview_{uuid.uuid4().hex}.m4a"
     args = ffmpeg_trim_args(str(ROOT / recording_file), start, end, str(out_path))
     subprocess.run(args, check=True, capture_output=True)
+    background_tasks.add_task(out_path.unlink, missing_ok=True)
     return FileResponse(str(out_path), media_type="audio/mp4")
 
 
@@ -519,13 +520,22 @@ async def conflicts_save(request: Request, group_id: str):
         return HTMLResponse(f"No such conflict: {group_id}", status_code=404)
 
     payload = await request.json()
-    assignments = [
-        ConflictAssignment(item["master_first_word"], item["master_last_word"], item["recording_file"])
-        for item in payload
-    ]
-    save_conflict_decision(
-        CONFLICT_DECISIONS_FILE, group_id, group.first_word, group.last_word, assignments
-    )
+    try:
+        assignments = [
+            ConflictAssignment(item["master_first_word"], item["master_last_word"], item["recording_file"])
+            for item in payload
+        ]
+    except (KeyError, TypeError):
+        return HTMLResponse("Malformed request body", status_code=400)
+    if any(a.recording_file not in group.recording_files for a in assignments):
+        return HTMLResponse("An assignment names a recording not in this conflict", status_code=400)
+
+    try:
+        save_conflict_decision(
+            CONFLICT_DECISIONS_FILE, group_id, group.first_word, group.last_word, assignments
+        )
+    except ValueError as exc:
+        return HTMLResponse(str(exc), status_code=400)
     return {"status": "saved"}
 
 
