@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: scriptanchor-web
+    runtime: python
+    plan: free
+    branch: chain-timeline
+    buildCommand: >-
+      pip install -r requirements-web.txt &&
+      python -m nltk.downloader wordnet
+    startCommand: uvicorn web.app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.4

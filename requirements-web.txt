@@ -1,0 +1,12 @@
+# Minimal dependency set to run the ScriptAnchor web UI (web/app.py) without
+# the full whisperX ML stack (torch, ctranslate2, pyannote-audio, etc.), which
+# is only needed by the actual alignment pipeline, invoked as a subprocess.
+fastapi
+uvicorn[standard]
+python-multipart
+jinja2
+breame
+pycountry
+babel
+nltk
+text2num
