@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hero A — Dark — Violet · ScriptAnchor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hero A — Lanes meet Script — Dark — Amber + Violet */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow-x:clip}
+:root{
+  --bg:#0D1017;--bg-2:#131920;--bg-3:#1B2333;
+  --border:rgba(255,255,255,0.07);--border-2:rgba(255,255,255,0.13);
+  --text:#E8E3D5;--dim:#8898AA;--muted:#3D4A5C;
+  --amber:#CC8800;--amber-t:rgba(204,136,0,0.1);--amber-g:rgba(204,136,0,0.22);
+  --violet:#7C3AED;--violet-m:#8B5CF6;--violet-t:rgba(124,58,237,0.1);
+  --green:#10B981;--red:#EF4444;
+  --fh:'Chakra Petch',system-ui,sans-serif;
+  --fb:'Inter',system-ui,sans-serif;
+  --fm:'JetBrains Mono',monospace;
+}
+body{background:var(--bg);color:var(--text);font-family:var(--fb);font-size:16px;line-height:1.5;-webkit-font-smoothing:antialiased}
+
+/* ── Titlebar ── */
+.tb{display:flex;align-items:center;gap:1rem;height:48px;padding:0 1.25rem;background:#080B10;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:50}
+.tl{display:flex;gap:6px;align-items:center;flex-shrink:0}
+.dot{width:12px;height:12px;border-radius:50%}
+.r{background:#FF5F57}.y{background:#FFBD2E}.g{background:#28CA42}
+.appname{font-family:var(--fh);font-size:.8125rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text);flex-shrink:0}
+
+/* progress pipeline */
+.pipeline{flex:1;display:flex;align-items:center;justify-content:center}
+.psteps{display:flex;align-items:center;gap:0}
+.ps{display:flex;align-items:center;gap:.4rem;padding:.2rem .6rem;font-family:var(--fm);font-size:.6875rem;color:var(--muted)}
+.ps.done{color:var(--green)}
+.ps.active{color:var(--amber)}
+.psn{width:18px;height:18px;border-radius:50%;border:1px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:.5625rem;font-weight:700;flex-shrink:0}
+.ps.done .psn{background:var(--green);border-color:var(--green);color:#000}
+.ps.active .psn{background:var(--amber);border-color:var(--amber);color:#000}
+.pc{width:28px;height:1px;background:var(--border-2, var(--border))}
+.runbtn{background:var(--amber);color:#000;border:none;font-family:var(--fh);font-size:.75rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:.375rem 1rem;border-radius:4px;cursor:pointer;flex-shrink:0}
+.runbtn:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+
+/* ── Badge ── */
+.badge{position:fixed;top:56px;right:12px;background:var(--violet);color:#fff;font-family:var(--fm);font-size:.625rem;font-weight:500;padding:.3rem .6rem;border-radius:3px;z-index:200}
+
+/* ── Hero ── */
+.hero{padding:3rem 2rem 1.5rem;max-width:1280px;margin:0 auto}
+.hero-eyebrow{font-family:var(--fm);font-size:.6875rem;color:var(--violet-m);margin-bottom:.875rem}
+.hero-h{font-family:var(--fh);font-size:2.5rem;font-weight:700;line-height:1.08;overflow-wrap:break-word;min-width:0;margin-bottom:.625rem}
+.hero-sub{font-size:1rem;color:var(--dim);max-width:46ch;margin-bottom:2rem}
+
+.stage{display:grid;grid-template-columns:1fr 56px 1fr;gap:0;align-items:stretch}
+
+/* ── Lanes panel ── */
+.lanes{background:var(--bg-2);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.lpanel-h{display:flex;align-items:center;justify-content:space-between;padding:.5rem .875rem;border-bottom:1px solid var(--border);font-family:var(--fm);font-size:.625rem;color:var(--muted)}
+.lane{display:flex;align-items:center;gap:.625rem;padding:.5625rem .875rem;border-bottom:1px solid var(--border)}
+.lane:last-child{border-bottom:none}
+.lane.active-lane{background:rgba(204,136,0,0.05)}
+.lnum{font-family:var(--fm);font-size:.5625rem;color:var(--muted);width:16px;flex-shrink:0;text-align:center}
+.linfo{flex:0 0 88px}
+.lname{font-family:var(--fm);font-size:.6875rem;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ldur{font-family:var(--fm);font-size:.5625rem;color:var(--muted)}
+.lwave{flex:1;height:26px}
+.lstatus{font-family:var(--fm);font-size:.5625rem;flex-shrink:0;text-align:right;min-width:44px}
+.s-placed{color:var(--green)}.s-placing{color:var(--amber)}.s-wait{color:var(--muted)}
+
+/* ── Connector ── */
+.connector{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.375rem;padding:0 .5rem}
+.cline{width:1px;flex:1;background:linear-gradient(to bottom,var(--amber),var(--violet-m))}
+.clabel{font-family:var(--fh);font-size:.5625rem;font-weight:700;color:var(--amber);text-transform:uppercase;letter-spacing:.1em;writing-mode:vertical-rl}
+.carrow{font-size:1.125rem;color:var(--violet-m);line-height:1}
+
+/* ── Script panel ── */
+.script{background:var(--bg-2);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.spanel-h{display:flex;align-items:center;justify-content:space-between;padding:.5rem .875rem;border-bottom:1px solid var(--border);font-family:var(--fm);font-size:.625rem;color:var(--muted)}
+.words{padding:.875rem;display:flex;flex-wrap:wrap;gap:.3125rem}
+.w{font-family:var(--fm);font-size:.6875rem;padding:.2rem .4375rem;border-radius:3px;border:1px solid transparent}
+.w0{color:var(--muted);border-color:var(--border)}
+.w1{background:var(--amber-t);border-color:var(--amber);color:var(--amber)}
+.w2{background:var(--violet-t);border-color:var(--violet-m);color:var(--violet-m)}
+.w3{background:rgba(16,185,129,.09);border-color:var(--green);color:var(--green)}
+
+/* ── Stage cards ── */
+.cards{max-width:1280px;margin:0 auto;padding:1.5rem 2rem 2.5rem;display:grid;grid-template-columns:repeat(3,1fr);gap:1rem}
+.card{background:var(--bg-2);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.card-h{display:flex;align-items:center;gap:.625rem;padding:.625rem .875rem;border-bottom:1px solid var(--border)}
+.chip{width:22px;height:22px;border-radius:3px;display:flex;align-items:center;justify-content:center;font-family:var(--fm);font-size:.5625rem;font-weight:700;flex-shrink:0}
+.ca{background:var(--amber);color:#000}
+.cv{background:var(--violet);color:#fff}
+.cg{background:var(--green);color:#000}
+.ctitle{font-family:var(--fh);font-size:.875rem;font-weight:600}
+.card-b{padding:.875rem}
+.flabel{font-family:var(--fm);font-size:.6875rem;color:var(--muted);margin-bottom:.3rem}
+.finput{width:100%;background:rgba(255,255,255,0.03);border:1px solid var(--border-2, var(--border));border-radius:4px;color:var(--text);font-family:var(--fm);font-size:.8125rem;padding:.4375rem .625rem;outline:none}
+.finput:focus-visible{border-color:var(--amber)}
+.fhint{font-size:.6875rem;color:var(--muted);margin-top:.3rem}
+.drop{border:1px dashed var(--border-2,var(--border));border-radius:4px;padding:1.125rem;text-align:center}
+.drop p{font-size:.8125rem;color:var(--dim)}
+.drop strong{color:var(--amber)}
+
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<div class="badge">A · Dark · Violet</div>
+
+<header class="tb">
+  <div class="tl"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+  <span class="appname">ScriptAnchor</span>
+  <div class="pipeline">
+    <div class="psteps">
+      <div class="ps done"><span class="psn">✓</span><span>Auth</span></div>
+      <div class="pc"></div>
+      <div class="ps done"><span class="psn">✓</span><span>Transcribe</span></div>
+      <div class="pc"></div>
+      <div class="ps active"><span class="psn">3</span><span>Place</span></div>
+      <div class="pc"></div>
+      <div class="ps"><span class="psn">4</span><span>Export</span></div>
+    </div>
+  </div>
+  <button class="runbtn">Run pipeline</button>
+</header>
+
+<main>
+<section class="hero">
+  <p class="hero-eyebrow">Hero variant A — lanes meet script</p>
+  <h1 class="hero-h">Every take finds<br>its place.</h1>
+  <p class="hero-sub">Drop your recordings. Paste the master script. ScriptAnchor places each take against the script and exports a cut-ready OTIO timeline.</p>
+
+  <div class="stage">
+    <!-- Lanes -->
+    <div class="lanes">
+      <div class="lpanel-h"><span>recordings / 4 files</span><span>0:42 total</span></div>
+
+      <div class="lane">
+        <span class="lnum">01</span>
+        <div class="linfo"><div class="lname">take_01.m4a</div><div class="ldur">0:08</div></div>
+        <svg class="lwave" viewBox="0 0 180 26" preserveAspectRatio="none">
+          <g fill="#CC8800" opacity=".9">
+            <rect x="0" y="10" width="2" height="6"/><rect x="4" y="6" width="2" height="14"/><rect x="8" y="3" width="2" height="20"/><rect x="12" y="7" width="2" height="12"/><rect x="16" y="1" width="2" height="24"/><rect x="20" y="5" width="2" height="16"/><rect x="24" y="9" width="2" height="8"/><rect x="28" y="3" width="2" height="20"/><rect x="32" y="7" width="2" height="12"/><rect x="36" y="11" width="2" height="4"/><rect x="40" y="5" width="2" height="16"/><rect x="44" y="3" width="2" height="20"/><rect x="48" y="9" width="2" height="8"/><rect x="52" y="1" width="2" height="24"/><rect x="56" y="7" width="2" height="12"/><rect x="60" y="5" width="2" height="16"/><rect x="64" y="9" width="2" height="8"/><rect x="68" y="3" width="2" height="20"/><rect x="72" y="11" width="2" height="4"/><rect x="76" y="7" width="2" height="12"/>
+          </g>
+        </svg>
+        <span class="lstatus s-placed">placed ✓</span>
+      </div>
+
+      <div class="lane active-lane">
+        <span class="lnum">02</span>
+        <div class="linfo"><div class="lname">take_02.m4a</div><div class="ldur">0:11</div></div>
+        <svg class="lwave" viewBox="0 0 180 26" preserveAspectRatio="none">
+          <g fill="#CC8800" opacity=".6">
+            <rect x="0" y="8" width="2" height="10"/><rect x="4" y="3" width="2" height="20"/><rect x="8" y="1" width="2" height="24"/><rect x="12" y="5" width="2" height="16"/><rect x="16" y="9" width="2" height="8"/><rect x="20" y="3" width="2" height="20"/><rect x="24" y="7" width="2" height="12"/><rect x="28" y="5" width="2" height="16"/><rect x="32" y="1" width="2" height="24"/><rect x="36" y="7" width="2" height="12"/><rect x="40" y="9" width="2" height="8"/><rect x="44" y="5" width="2" height="16"/><rect x="48" y="3" width="2" height="20"/><rect x="52" y="9" width="2" height="8"/><rect x="56" y="1" width="2" height="24"/><rect x="60" y="7" width="2" height="12"/><rect x="64" y="5" width="2" height="16"/><rect x="68" y="9" width="2" height="8"/><rect x="72" y="3" width="2" height="20"/><rect x="76" y="7" width="2" height="12"/>
+          </g>
+        </svg>
+        <span class="lstatus s-placing">placing…</span>
+      </div>
+
+      <div class="lane">
+        <span class="lnum">03</span>
+        <div class="linfo"><div class="lname">take_03.m4a</div><div class="ldur">0:14</div></div>
+        <svg class="lwave" viewBox="0 0 180 26" preserveAspectRatio="none">
+          <g fill="#CC8800" opacity=".2">
+            <rect x="0" y="11" width="2" height="4"/><rect x="4" y="7" width="2" height="12"/><rect x="8" y="5" width="2" height="16"/><rect x="12" y="9" width="2" height="8"/><rect x="16" y="3" width="2" height="20"/><rect x="20" y="7" width="2" height="12"/><rect x="24" y="5" width="2" height="16"/><rect x="28" y="1" width="2" height="24"/><rect x="32" y="5" width="2" height="16"/><rect x="36" y="9" width="2" height="8"/><rect x="40" y="3" width="2" height="20"/><rect x="44" y="7" width="2" height="12"/><rect x="48" y="5" width="2" height="16"/><rect x="52" y="9" width="2" height="8"/><rect x="56" y="5" width="2" height="16"/><rect x="60" y="3" width="2" height="20"/><rect x="64" y="7" width="2" height="12"/><rect x="68" y="9" width="2" height="8"/><rect x="72" y="11" width="2" height="4"/><rect x="76" y="7" width="2" height="12"/>
+          </g>
+        </svg>
+        <span class="lstatus s-wait">waiting</span>
+      </div>
+
+      <div class="lane">
+        <span class="lnum">04</span>
+        <div class="linfo"><div class="lname">take_04.m4a</div><div class="ldur">0:09</div></div>
+        <svg class="lwave" viewBox="0 0 180 26" preserveAspectRatio="none">
+          <g fill="#CC8800" opacity=".15">
+            <rect x="0" y="9" width="2" height="8"/><rect x="4" y="5" width="2" height="16"/><rect x="8" y="3" width="2" height="20"/><rect x="12" y="7" width="2" height="12"/><rect x="16" y="5" width="2" height="16"/><rect x="20" y="9" width="2" height="8"/><rect x="24" y="3" width="2" height="20"/><rect x="28" y="7" width="2" height="12"/><rect x="32" y="9" width="2" height="8"/><rect x="36" y="5" width="2" height="16"/><rect x="40" y="1" width="2" height="24"/><rect x="44" y="7" width="2" height="12"/><rect x="48" y="5" width="2" height="16"/><rect x="52" y="9" width="2" height="8"/><rect x="56" y="3" width="2" height="20"/><rect x="60" y="7" width="2" height="12"/><rect x="64" y="5" width="2" height="16"/><rect x="68" y="9" width="2" height="8"/><rect x="72" y="7" width="2" height="12"/><rect x="76" y="9" width="2" height="8"/>
+          </g>
+        </svg>
+        <span class="lstatus s-wait">waiting</span>
+      </div>
+    </div>
+
+    <!-- Connector -->
+    <div class="connector">
+      <div class="cline"></div>
+      <span class="carrow">▶</span>
+      <span class="clabel">placing</span>
+      <div class="cline"></div>
+    </div>
+
+    <!-- Script -->
+    <div class="script">
+      <div class="spanel-h"><span>master_script.txt</span><span>142 words</span></div>
+      <div class="words">
+        <span class="w w1">The</span><span class="w w1">narrator</span><span class="w w1">walks</span><span class="w w1">through</span><span class="w w1">the</span><span class="w w1">archive</span>
+        <span class="w w2">each</span><span class="w w2">recording</span><span class="w w2">a</span><span class="w w2">fragment</span><span class="w w2">of</span><span class="w w2">the</span><span class="w w2">whole</span>
+        <span class="w w0">the</span><span class="w w0">script</span><span class="w w0">a</span><span class="w w0">thread</span><span class="w w0">binding</span><span class="w w0">them</span><span class="w w0">together</span>
+        <span class="w w0">into</span><span class="w w0">a</span><span class="w w0">single</span><span class="w w0">voice</span><span class="w w0">a</span><span class="w w0">single</span><span class="w w0">line</span>
+        <span class="w w0">through</span><span class="w w0">time</span><span class="w w0">through</span><span class="w w0">the</span><span class="w w0">quiet</span><span class="w w0">and</span><span class="w w0">the</span>
+        <span class="w w0">noise</span><span class="w w0">of</span><span class="w w0">twenty</span><span class="w w0">takes</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="cards">
+  <div class="card">
+    <div class="card-h"><span class="chip ca">01</span><span class="ctitle">HF Token</span></div>
+    <div class="card-b">
+      <div class="flabel">Hugging Face access token</div>
+      <input class="finput" type="password" placeholder="hf_…">
+      <div class="fhint">Required for pyannote speaker models.</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-h"><span class="chip cv">02</span><span class="ctitle">Recordings</span></div>
+    <div class="card-b">
+      <div class="drop"><p>Drop folder of .m4a files — or <strong>browse</strong></p></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-h"><span class="chip cg">03</span><span class="ctitle">Master Script</span></div>
+    <div class="card-b">
+      <div class="drop"><p>Drop .txt / .md — or <strong>paste below</strong></p></div>
+    </div>
+  </div>
+</div>
+</main>
+</body>
+</html>

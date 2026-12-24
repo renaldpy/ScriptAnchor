@@ -8,11 +8,13 @@ way.
 
 import pickle
 from pathlib import Path
+from typing import Optional
 
 from engine.phase1_timeline import RecordingInput
 from engine.recording_placement import collect_anchors
 from utils.io import transcript_path
 from utils.models import Recording, RecordingAlignment
+from utils.project_paths import ProjectPaths
 
 SEGMENT_ALIGNMENTS_PATH = Path("Data/segment_alignments.pkl")
 SEGMENT_METADATA_PATH = Path("Data/segment_metadata.pkl")
@@ -29,10 +31,20 @@ def load_by_id(path: Path, id_field: str) -> dict[int, object]:
 def build_inputs(
     recordings: list[Recording],
     recording_alignments: dict[str, RecordingAlignment],
+    *,
+    paths: Optional[ProjectPaths] = None,
 ) -> list[RecordingInput]:
-    segment_alignments = load_by_id(SEGMENT_ALIGNMENTS_PATH, "segment_id")
-    alignments = load_by_id(ALIGNMENTS_PATH, "segment_id")
-    segment_metadata = load_by_id(SEGMENT_METADATA_PATH, "id")
+    """paths overrides where the pickled intermediates are read from.
+
+    paths=None (the default) reads the module-level *_PATH constants above,
+    unchanged from before this parameter existed.
+    """
+    seg_align_path = paths.segment_alignments_path if paths else SEGMENT_ALIGNMENTS_PATH
+    align_path = paths.alignments_path if paths else ALIGNMENTS_PATH
+    seg_meta_path = paths.segment_metadata_path if paths else SEGMENT_METADATA_PATH
+    segment_alignments = load_by_id(seg_align_path, "segment_id")
+    alignments = load_by_id(align_path, "segment_id")
+    segment_metadata = load_by_id(seg_meta_path, "id")
 
     inputs = []
     for recording in recordings:

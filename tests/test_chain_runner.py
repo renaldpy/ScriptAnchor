@@ -77,6 +77,7 @@ def test_output_paths_follow_dirs_and_format(tmp_path):
         "xmeml": out / "Chain_Aligned_Audio_Premiere.xml",
         "report": dbg / "chain_report.txt",
         "starts": dbg / "chain_starts.json",
+        "word_coverage": dbg / "chain_word_coverage.json",
     }
     only_xml = rct.output_paths(rct.parse_args(_argv(tmp_path, "--format", "xmeml")))
     assert "otio" not in only_xml and "xmeml" in only_xml
@@ -359,6 +360,7 @@ def _fake_outputs(tag: str):
     return SimpleNamespace(
         otio_result=SimpleNamespace(otio_timeline=timeline),
         report_text=f"report {tag}\n", starts={"a.m4a": 1.0},
+        word_coverage=[],
     )
 
 

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hero B — Light — Violet · ScriptAnchor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Hero B — Waveform → Words beneath — Light — Amber + Violet */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow-x:clip}
+:root{
+  --bg:#F5F4F1;--bg-2:#FFFFFF;--bg-3:#EDEAE5;
+  --border:#E2DDD6;--border-2:#C8C2B8;
+  --text:#1A1612;--dim:#5A5248;--muted:#9C9490;
+  --amber:#A86E00;--amber-t:rgba(168,110,0,0.08);
+  --violet:#6D28D9;--violet-m:#7C3AED;--violet-t:rgba(109,40,217,0.07);
+  --green:#047857;
+  --fh:'Chakra Petch',system-ui,sans-serif;
+  --fb:'Inter',system-ui,sans-serif;
+  --fm:'JetBrains Mono',monospace;
+}
+body{background:var(--bg);color:var(--text);font-family:var(--fb);font-size:16px;line-height:1.5;-webkit-font-smoothing:antialiased}
+
+.tb{display:flex;align-items:center;gap:1rem;height:48px;padding:0 1.25rem;background:var(--bg-2);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:50;box-shadow:0 1px 3px rgba(0,0,0,0.06)}
+.tl{display:flex;gap:6px;align-items:center;flex-shrink:0}
+.dot{width:12px;height:12px;border-radius:50%}
+.r{background:#FF5F57}.y{background:#FFBD2E}.g{background:#28CA42}
+.appname{font-family:var(--fh);font-size:.8125rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text);flex-shrink:0}
+.pipeline{flex:1;display:flex;align-items:center;justify-content:center}
+.psteps{display:flex;align-items:center}
+.ps{display:flex;align-items:center;gap:.4rem;padding:.2rem .6rem;font-family:var(--fm);font-size:.6875rem;color:var(--muted)}
+.ps.done{color:var(--green)}.ps.active{color:var(--amber)}
+.psn{width:18px;height:18px;border-radius:50%;border:1px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:.5625rem;font-weight:700;flex-shrink:0}
+.ps.done .psn{background:var(--green);border-color:var(--green);color:#fff}
+.ps.active .psn{background:var(--amber);border-color:var(--amber);color:#fff}
+.pc{width:28px;height:1px;background:var(--border)}
+.runbtn{background:var(--amber);color:#fff;border:none;font-family:var(--fh);font-size:.75rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:.375rem 1rem;border-radius:4px;cursor:pointer;flex-shrink:0}
+.runbtn:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+
+.badge{position:fixed;top:56px;right:12px;background:var(--violet-m);color:#fff;font-family:var(--fm);font-size:.625rem;font-weight:500;padding:.3rem .6rem;border-radius:3px;z-index:200}
+
+.hero{padding:3rem 2rem 1.5rem;max-width:1280px;margin:0 auto}
+.hero-eyebrow{font-family:var(--fm);font-size:.6875rem;color:var(--violet-m);margin-bottom:.875rem}
+.hero-h{font-family:var(--fh);font-size:2.5rem;font-weight:700;line-height:1.08;overflow-wrap:break-word;min-width:0;margin-bottom:.625rem}
+.hero-sub{font-size:1rem;color:var(--dim);max-width:46ch;margin-bottom:2rem}
+
+/* Waveform panel */
+.wave-panel{background:var(--bg-2);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:1px;box-shadow:0 1px 4px rgba(0,0,0,0.05)}
+.wave-head{display:flex;align-items:center;justify-content:space-between;padding:.5rem .875rem;border-bottom:1px solid var(--border);font-family:var(--fm);font-size:.625rem;color:var(--muted);background:var(--bg-3)}
+.wave-track{position:relative;height:72px;padding:.5rem .875rem;display:flex;align-items:center}
+.wave-svg{width:100%;height:48px}
+.wave-cursor{position:absolute;top:.5rem;left:calc(.875rem + 36%);width:1px;height:48px;background:var(--amber);opacity:.7}
+
+.words-panel{background:var(--bg-2);border:1px solid var(--border);border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.05)}
+.words-head{display:flex;align-items:center;justify-content:space-between;padding:.5rem .875rem;border-bottom:1px solid var(--border);font-family:var(--fm);font-size:.625rem;color:var(--muted);background:var(--bg-3)}
+.words-track{padding:.875rem;display:flex;flex-wrap:wrap;gap:.375rem;align-items:flex-start}
+.word{display:inline-flex;flex-direction:column;align-items:center;gap:.25rem}
+.word-tile{font-family:var(--fm);font-size:.75rem;padding:.25rem .5625rem;border-radius:4px;border:1px solid transparent;white-space:nowrap}
+.word-dot{width:4px;height:4px;border-radius:50%}
+.w-placed{background:var(--amber-t);border-color:var(--amber);color:var(--amber)}
+.w-placed .word-dot{background:var(--amber)}
+.w-current{background:var(--violet-t);border-color:var(--violet-m);color:var(--violet-m)}
+.w-current .word-dot{background:var(--violet-m)}
+.w-unplaced{background:transparent;border-color:var(--border);color:var(--muted)}
+.w-unplaced .word-dot{background:var(--muted);opacity:.4}
+
+.cards{max-width:1280px;margin:0 auto;padding:1.5rem 2rem 2.5rem;display:grid;grid-template-columns:repeat(3,1fr);gap:1rem}
+.card{background:var(--bg-2);border:1px solid var(--border);border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.05)}
+.card-h{display:flex;align-items:center;gap:.625rem;padding:.625rem .875rem;border-bottom:1px solid var(--border);background:var(--bg-3)}
+.chip{width:22px;height:22px;border-radius:3px;display:flex;align-items:center;justify-content:center;font-family:var(--fm);font-size:.5625rem;font-weight:700;flex-shrink:0}
+.ca{background:var(--amber);color:#fff}.cv{background:var(--violet-m);color:#fff}.cg{background:var(--green);color:#fff}
+.ctitle{font-family:var(--fh);font-size:.875rem;font-weight:600;color:var(--text)}
+.card-b{padding:.875rem}
+.flabel{font-family:var(--fm);font-size:.6875rem;color:var(--muted);margin-bottom:.3rem}
+.finput{width:100%;background:var(--bg);border:1px solid var(--border-2,var(--border));border-radius:4px;color:var(--text);font-family:var(--fm);font-size:.8125rem;padding:.4375rem .625rem;outline:none}
+.finput:focus-visible{border-color:var(--amber)}
+.fhint{font-size:.6875rem;color:var(--muted);margin-top:.3rem}
+.drop{border:1px dashed var(--border-2,var(--border));border-radius:4px;padding:1.125rem;text-align:center}
+.drop p{font-size:.8125rem;color:var(--dim)}
+.drop strong{color:var(--amber)}
+
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<div class="badge">B · Light · Violet</div>
+
+<header class="tb">
+  <div class="tl"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+  <span class="appname">ScriptAnchor</span>
+  <div class="pipeline">
+    <div class="psteps">
+      <div class="ps done"><span class="psn">✓</span><span>Auth</span></div>
+      <div class="pc"></div>
+      <div class="ps done"><span class="psn">✓</span><span>Transcribe</span></div>
+      <div class="pc"></div>
+      <div class="ps active"><span class="psn">3</span><span>Place</span></div>
+      <div class="pc"></div>
+      <div class="ps"><span class="psn">4</span><span>Export</span></div>
+    </div>
+  </div>
+  <button class="runbtn">Run pipeline</button>
+</header>
+
+<main>
+<section class="hero">
+  <p class="hero-eyebrow">Hero variant B — waveform meets words</p>
+  <h1 class="hero-h">Words land where<br>the voice falls.</h1>
+  <p class="hero-sub">Each take is transcribed, then every word is placed at its exact position in the master script — ready to export as an OTIO timeline.</p>
+
+  <div class="wave-panel">
+    <div class="wave-head">
+      <span>take_02.m4a · placing…</span>
+      <span style="color:var(--amber)">0:04 / 0:11</span>
+    </div>
+    <div class="wave-track">
+      <svg class="wave-svg" viewBox="0 0 1200 48" preserveAspectRatio="none">
+        <g fill="#A86E00" opacity=".8">
+          <rect x="0" y="20" width="4" height="8"/><rect x="8" y="14" width="4" height="20"/><rect x="16" y="8" width="4" height="32"/><rect x="24" y="16" width="4" height="16"/><rect x="32" y="4" width="4" height="40"/><rect x="40" y="12" width="4" height="24"/><rect x="48" y="18" width="4" height="12"/><rect x="56" y="6" width="4" height="36"/><rect x="64" y="14" width="4" height="20"/><rect x="72" y="22" width="4" height="4"/><rect x="80" y="10" width="4" height="28"/><rect x="88" y="6" width="4" height="36"/><rect x="96" y="18" width="4" height="12"/><rect x="104" y="2" width="4" height="44"/><rect x="112" y="12" width="4" height="24"/><rect x="120" y="8" width="4" height="32"/><rect x="128" y="16" width="4" height="16"/><rect x="136" y="6" width="4" height="36"/><rect x="144" y="20" width="4" height="8"/><rect x="152" y="10" width="4" height="28"/><rect x="160" y="4" width="4" height="40"/><rect x="168" y="14" width="4" height="20"/><rect x="176" y="10" width="4" height="28"/><rect x="184" y="18" width="4" height="12"/><rect x="192" y="6" width="4" height="36"/><rect x="200" y="12" width="4" height="24"/><rect x="208" y="8" width="4" height="32"/><rect x="216" y="16" width="4" height="16"/><rect x="224" y="4" width="4" height="40"/><rect x="232" y="12" width="4" height="24"/><rect x="240" y="18" width="4" height="12"/><rect x="248" y="6" width="4" height="36"/><rect x="256" y="14" width="4" height="20"/><rect x="264" y="10" width="4" height="28"/><rect x="272" y="4" width="4" height="40"/><rect x="280" y="12" width="4" height="24"/><rect x="288" y="8" width="4" height="32"/><rect x="296" y="16" width="4" height="16"/><rect x="304" y="2" width="4" height="44"/><rect x="312" y="10" width="4" height="28"/><rect x="320" y="6" width="4" height="36"/><rect x="328" y="14" width="4" height="20"/><rect x="336" y="20" width="4" height="8"/><rect x="344" y="10" width="4" height="28"/><rect x="352" y="6" width="4" height="36"/><rect x="360" y="12" width="4" height="24"/><rect x="368" y="4" width="4" height="40"/><rect x="376" y="14" width="4" height="20"/><rect x="384" y="8" width="4" height="32"/><rect x="392" y="16" width="4" height="16"/><rect x="400" y="10" width="4" height="28"/><rect x="408" y="4" width="4" height="40"/><rect x="416" y="12" width="4" height="24"/><rect x="424" y="6" width="4" height="36"/>
+        </g>
+        <rect x="432" y="0" width="80" height="48" fill="rgba(109,40,217,0.05)"/>
+        <g fill="#7C3AED" opacity=".75">
+          <rect x="432" y="10" width="4" height="28"/><rect x="440" y="4" width="4" height="40"/><rect x="448" y="12" width="4" height="24"/><rect x="456" y="6" width="4" height="36"/><rect x="464" y="2" width="4" height="44"/><rect x="472" y="10" width="4" height="28"/><rect x="480" y="16" width="4" height="16"/><rect x="488" y="6" width="4" height="36"/><rect x="496" y="12" width="4" height="24"/><rect x="504" y="4" width="4" height="40"/>
+        </g>
+        <g fill="rgba(0,0,0,0.12)">
+          <rect x="520" y="16" width="4" height="16"/><rect x="528" y="10" width="4" height="28"/><rect x="536" y="14" width="4" height="20"/><rect x="544" y="6" width="4" height="36"/><rect x="552" y="18" width="4" height="12"/><rect x="560" y="10" width="4" height="28"/><rect x="568" y="4" width="4" height="40"/><rect x="576" y="12" width="4" height="24"/><rect x="584" y="8" width="4" height="32"/><rect x="592" y="14" width="4" height="20"/><rect x="600" y="20" width="4" height="8"/><rect x="608" y="10" width="4" height="28"/><rect x="616" y="6" width="4" height="36"/><rect x="624" y="14" width="4" height="20"/><rect x="632" y="4" width="4" height="40"/><rect x="640" y="12" width="4" height="24"/><rect x="648" y="8" width="4" height="32"/><rect x="656" y="16" width="4" height="16"/><rect x="664" y="10" width="4" height="28"/><rect x="672" y="6" width="4" height="36"/><rect x="680" y="12" width="4" height="24"/><rect x="688" y="4" width="4" height="40"/><rect x="696" y="14" width="4" height="20"/><rect x="704" y="8" width="4" height="32"/><rect x="712" y="12" width="4" height="24"/><rect x="720" y="6" width="4" height="36"/><rect x="728" y="10" width="4" height="28"/><rect x="736" y="16" width="4" height="16"/><rect x="744" y="4" width="4" height="40"/><rect x="752" y="12" width="4" height="24"/><rect x="760" y="8" width="4" height="32"/>
+        </g>
+      </svg>
+      <div class="wave-cursor"></div>
+    </div>
+  </div>
+
+  <div class="words-panel">
+    <div class="words-head"><span>placed words / master_script.txt</span><span style="color:var(--amber)">9 of 24 placed</span></div>
+    <div class="words-track">
+      <div class="word"><span class="word-tile w-placed">each</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">recording</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">a</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">fragment</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">of</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">the</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">whole</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">the</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-placed">script</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-current">a</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">thread</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">binding</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">them</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">together</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">into</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">a</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">single</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">voice</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">through</span><span class="word-dot"></span></div>
+      <div class="word"><span class="word-tile w-unplaced">time</span><span class="word-dot"></span></div>
+    </div>
+  </div>
+</section>
+
+<div class="cards">
+  <div class="card">
+    <div class="card-h"><span class="chip ca">01</span><span class="ctitle">HF Token</span></div>
+    <div class="card-b">
+      <div class="flabel">Hugging Face access token</div>
+      <input class="finput" type="password" placeholder="hf_…">
+      <div class="fhint">Required for pyannote speaker models.</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-h"><span class="chip cv">02</span><span class="ctitle">Recordings</span></div>
+    <div class="card-b"><div class="drop"><p>Drop folder of .m4a files — or <strong>browse</strong></p></div></div>
+  </div>
+  <div class="card">
+    <div class="card-h"><span class="chip cg">03</span><span class="ctitle">Master Script</span></div>
+    <div class="card-b"><div class="drop"><p>Drop .txt / .md — or <strong>paste below</strong></p></div></div>
+  </div>
+</div>
+</main>
+</body>
+</html>

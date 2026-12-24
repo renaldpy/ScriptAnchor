@@ -1,0 +1,27 @@
+<div id="review-panel" class="review-panel">
+  <h2>Review needed</h2>
+  {% if phrases %}
+  <p class="review-intro">{{ phrases|length }} unknown phrase(s) couldn't be auto-corrected with confidence. Correct or skip each one below.</p>
+  <div class="review-list">
+    {% for key, p in phrases.items() %}
+    <form class="review-row" method="post" action="/review/apply"
+          onsubmit="return submitReview(event, this);">
+      <input type="hidden" name="phrase_key" value="{{ key }}">
+      <div class="review-row-head">
+        <span class="review-phrase">&ldquo;{{ key }}&rdquo;</span>
+        <span class="review-frequency">seen {{ p.frequency }}x</span>
+      </div>
+      <div class="review-context"><strong>Transcript:</strong> {{ p.transcript_context }}</div>
+      <div class="review-context"><strong>Master script:</strong> {{ p.master_context }}</div>
+      <div class="review-row-actions">
+        <input type="text" name="corrected_text" class="review-input" placeholder="Correct text (leave blank to skip)" value="{{ p.suggested_text }}">
+        <button type="submit" class="btn-secondary">Apply</button>
+      </div>
+    </form>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="review-intro">Nothing left to review.</p>
+  {% endif %}
+  <button class="run-btn" onclick="continueAfterReview()">Continue pipeline &rarr;</button>
+</div>

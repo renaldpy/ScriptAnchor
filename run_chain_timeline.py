@@ -84,6 +84,7 @@ from utils.phase1_inputs import (
     build_inputs,
     load_by_id,
 )
+from utils.project_paths import ProjectPaths
 
 MASTER_DATABASE_PATH = Path("Data/master_database.pkl")
 RECORDINGS_DIR = Path("RECORDINGS")
@@ -91,6 +92,7 @@ OTIO_NAME = "Chain_Aligned_Audio.otio"
 XMEML_NAME = "Chain_Aligned_Audio_Premiere.xml"
 REPORT_NAME = "chain_report.txt"
 STARTS_NAME = "chain_starts.json"
+WORD_COVERAGE_NAME = "chain_word_coverage.json"
 TIMELINE_NAME = "Chain Aligned Audio"
 DEFAULT_FPS = 24.0
 FORMATS = ("otio", "xmeml", "both")
@@ -131,6 +133,7 @@ class ChainOutputs:
     otio_result: OtioBuildResult
     report_text: str
     starts: dict[str, float]
+    word_coverage: list[dict[str, object]]
     notes: tuple[str, ...] = ()
 
 
@@ -194,15 +197,23 @@ def output_paths(options: RunOptions) -> dict[str, Path]:
         paths["xmeml"] = options.out_dir / XMEML_NAME
     paths["report"] = options.debug_dir / REPORT_NAME
     paths["starts"] = options.debug_dir / STARTS_NAME
+    paths["word_coverage"] = options.debug_dir / WORD_COVERAGE_NAME
     return paths
 
 
 # ------------------------------------------------------------------ loading
 
 
-def validate_inputs() -> None:
-    required = (SEGMENT_ALIGNMENTS_PATH, SEGMENT_METADATA_PATH, ALIGNMENTS_PATH,
-                MASTER_DATABASE_PATH, RAW_RESULTS_DIR)
+def validate_inputs(paths: Optional[ProjectPaths] = None) -> None:
+    """paths=None (the default) checks the module-level *_PATH constants
+    above, unchanged from before this parameter existed."""
+    if paths is None:
+        required = (SEGMENT_ALIGNMENTS_PATH, SEGMENT_METADATA_PATH, ALIGNMENTS_PATH,
+                    MASTER_DATABASE_PATH, RAW_RESULTS_DIR)
+    else:
+        required = (paths.segment_alignments_path, paths.segment_metadata_path,
+                    paths.alignments_path, paths.master_database_path,
+                    paths.raw_results_dir)
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise FileNotFoundError(
@@ -226,10 +237,15 @@ def creation_time_available() -> bool:
     return hasattr(os.stat_result, "st_birthtime") or sys.platform == "win32"
 
 
-def _creation_time(recording_file: str) -> float:
-    """st_birthtime, else st_ctime on Windows, else 0.0 (name order)."""
+def _creation_time(recording_file: str, recordings_dir: Optional[Path] = None) -> float:
+    """st_birthtime, else st_ctime on Windows, else 0.0 (name order).
+
+    recordings_dir=None (the default) reads RECORDINGS_DIR above, unchanged
+    from before this parameter existed.
+    """
+    recordings_dir = recordings_dir if recordings_dir is not None else RECORDINGS_DIR
     try:
-        stat = os.stat(RECORDINGS_DIR / ca.bare_name(recording_file))
+        stat = os.stat(recordings_dir / ca.bare_name(recording_file))
     except OSError:
         return 0.0
     birth = getattr(stat, "st_birthtime", None)
@@ -240,25 +256,39 @@ def _creation_time(recording_file: str) -> float:
     return 0.0
 
 
-def load_data() -> LoadedData:
-    """Read every input once; no writing."""
-    validate_inputs()
-    recordings = tuple(load_all_recordings(str(RAW_RESULTS_DIR)))
-    segment_alignments = load_by_id(SEGMENT_ALIGNMENTS_PATH, "segment_id")
-    alignments = load_by_id(ALIGNMENTS_PATH, "segment_id")
+def load_data(paths: Optional[ProjectPaths] = None) -> LoadedData:
+    """Read every input once; no writing.
+
+    paths=None (the default) reads the same locations as before this
+    parameter existed, all relative to the current working directory.
+    Pass a ProjectPaths to read a different project's directory without
+    chdir — see run().
+    """
+    validate_inputs(paths)
+    raw_results_dir = paths.raw_results_dir if paths else RAW_RESULTS_DIR
+    segment_alignments_path = (
+        paths.segment_alignments_path if paths else SEGMENT_ALIGNMENTS_PATH
+    )
+    alignments_path = paths.alignments_path if paths else ALIGNMENTS_PATH
+    master_database_path = paths.master_database_path if paths else MASTER_DATABASE_PATH
+    recordings_dir = paths.recordings_dir if paths else RECORDINGS_DIR
+
+    recordings = tuple(load_all_recordings(str(raw_results_dir)))
+    segment_alignments = load_by_id(segment_alignments_path, "segment_id")
+    alignments = load_by_id(alignments_path, "segment_id")
     segments = {
         r.recording_file: ca.build_segment_evidence(r, segment_alignments, alignments)
         for r in recordings
     }
     anchors = {i.recording.recording_file: tuple(i.anchors)
-               for i in build_inputs(list(recordings), {})}
-    sentence_ranges, word_count = load_master_facts()
+               for i in build_inputs(list(recordings), {}, paths=paths)}
+    sentence_ranges, word_count = load_master_facts(master_database_path)
     return LoadedData(
         recordings=recordings,
         segments=segments,
         sentence_ranges=sentence_ranges,
         anchors=anchors,
-        creation_times={r.recording_file: _creation_time(r.recording_file)
+        creation_times={r.recording_file: _creation_time(r.recording_file, recordings_dir)
                         for r in recordings},
         master_word_count=word_count,
         creation_time_available=creation_time_available(),
@@ -396,6 +426,27 @@ def _export(
     return plan, otio_result, zero_length
 
 
+def _word_coverage(result: ChainResult) -> list[dict[str, object]]:
+    """Per-recording master-script word spans, for the dashboard's
+    word-coverage highlighting. Informational only -- mirrors
+    AudioClipPlan.master_first_word/master_last_word, never cut
+    boundaries. Skips clips with no master-word provenance."""
+    covered = [
+        {
+            "recording_file": clip.recording_file,
+            "master_first_word": clip.master_first_word,
+            "master_last_word": clip.master_last_word,
+            "confidence": clip.confidence,
+            "source_start": clip.source_start,
+            "source_end": clip.source_end,
+        }
+        for clip in result.clips
+        if clip.master_first_word is not None and clip.master_last_word is not None
+    ]
+    covered.sort(key=lambda entry: entry["master_first_word"])
+    return covered
+
+
 def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
     """Everything up to (not including) writing files."""
     table = ca.bare_to_full_map(r.recording_file for r in data.recordings)
@@ -417,7 +468,7 @@ def build_outputs(options: RunOptions, data: LoadedData) -> ChainOutputs:
     report += format_report(result, ordered, previous_starts=previous, best_takes=best)
     report += "\n".join(_export_lines(plan, otio_result, options, len(fallback))) + "\n"
     return ChainOutputs(result, evidence, plan, otio_result, report,
-                        ca.chain_starts(result), notes)
+                        ca.chain_starts(result), _word_coverage(result), notes)
 
 
 # ------------------------------------------------------------------ writing
@@ -431,6 +482,7 @@ def _write_jobs(outputs: ChainOutputs, options: RunOptions) -> list[tuple[Path, 
     paths = output_paths(options)
     timeline = outputs.otio_result.otio_timeline
     starts_text = json.dumps(outputs.starts, indent=2, sort_keys=True) + "\n"
+    coverage_text = json.dumps(outputs.word_coverage, indent=2) + "\n"
     jobs: list[tuple[Path, Callable]] = []
     if "otio" in paths:
         jobs.append((paths["otio"], lambda p: otio.adapters.write_to_file(
@@ -440,6 +492,8 @@ def _write_jobs(outputs: ChainOutputs, options: RunOptions) -> list[tuple[Path, 
     jobs.append((paths["report"],
                  lambda p: p.write_text(outputs.report_text, encoding="utf-8")))
     jobs.append((paths["starts"], lambda p: p.write_text(starts_text, encoding="utf-8")))
+    jobs.append((paths["word_coverage"],
+                 lambda p: p.write_text(coverage_text, encoding="utf-8")))
     return jobs
 
 
@@ -469,13 +523,15 @@ def write_outputs(outputs: ChainOutputs, options: RunOptions) -> dict[str, Path]
     return output_paths(options)
 
 
-def execute(options: RunOptions, data: Optional[LoadedData] = None) -> ChainOutputs:
+def execute(options: RunOptions, data: Optional[LoadedData] = None,
+            paths: Optional[ProjectPaths] = None) -> ChainOutputs:
     """Load (unless given), build, then write.
 
     A failure while loading or building writes nothing. A failure while
     writing leaves the previous outputs in place and removes the temps.
+    paths is forwarded to load_data() and ignored when data is given.
     """
-    loaded = data if data is not None else load_data()
+    loaded = data if data is not None else load_data(paths)
     outputs = build_outputs(options, loaded)
     write_outputs(outputs, options)
     return outputs
@@ -494,7 +550,14 @@ def _summary(outputs: ChainOutputs, options: RunOptions, seconds: float) -> None
 
 
 def run(argv: Optional[Sequence[str]] = None,
-        data: Optional[LoadedData] = None) -> int:
+        data: Optional[LoadedData] = None,
+        paths: Optional[ProjectPaths] = None) -> int:
+    """paths overrides where inputs are read from (see load_data()); it
+    does not affect --out-dir/--debug-dir, which come from argv/options
+    as before. Pass paths to run this project's inputs without chdir —
+    the web layer (icm/roadmap/01_web-ui) needs this for concurrent jobs
+    across several projects.
+    """
     try:
         options = parse_args(argv)
     except SystemExit as exc:
@@ -502,7 +565,7 @@ def run(argv: Optional[Sequence[str]] = None,
     began = time.perf_counter()
     print("=" * 80 + "\nCHAIN TIMELINE PIPELINE\n" + "=" * 80)
     try:
-        outputs = execute(options, data)
+        outputs = execute(options, data, paths)
     except (OSError, ValueError) as exc:
         print(f"\nCHAIN TIMELINE FAILED\n{type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILED

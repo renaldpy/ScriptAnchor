@@ -25,6 +25,7 @@ only loads the data, runs that seam, writes the exports, and reports.
 
 import sys
 from pathlib import Path
+from typing import Optional
 
 from engine.global_timeline import build_global_timeline
 from engine.otio_export import (
@@ -46,6 +47,7 @@ from utils.phase1_inputs import (
     build_inputs as _build_inputs,
     load_by_id as _load_by_id,
 )
+from utils.project_paths import ProjectPaths
 
 EXPORT_DIR = Path("Exports")
 OTIO_PATH = EXPORT_DIR / "Master_Aligned_Audio.otio"
@@ -60,13 +62,23 @@ TIMELINE_NAME = "Master Aligned Audio"
 TIMELINE_FPS = 25.0
 
 
-def validate_inputs() -> None:
-    required = (
-        SEGMENT_ALIGNMENTS_PATH,
-        SEGMENT_METADATA_PATH,
-        ALIGNMENTS_PATH,
-        RAW_RESULTS_DIR,
-    )
+def validate_inputs(paths: Optional[ProjectPaths] = None) -> None:
+    """paths=None (the default) checks the module-level *_PATH constants
+    above, unchanged from before this parameter existed."""
+    if paths is None:
+        required = (
+            SEGMENT_ALIGNMENTS_PATH,
+            SEGMENT_METADATA_PATH,
+            ALIGNMENTS_PATH,
+            RAW_RESULTS_DIR,
+        )
+    else:
+        required = (
+            paths.segment_alignments_path,
+            paths.segment_metadata_path,
+            paths.alignments_path,
+            paths.raw_results_dir,
+        )
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         raise FileNotFoundError(
@@ -75,7 +87,9 @@ def validate_inputs() -> None:
         )
 
 
-def _write_report(timeline: Phase1Timeline, export_summary: dict) -> None:
+def _write_report(
+    timeline: Phase1Timeline, export_summary: dict, report_path: Path = REPORT_PATH
+) -> None:
     lines = ["PHASE 1 REPORT", "=" * 60, ""]
 
     rate = timeline.speaking_rate
@@ -140,23 +154,42 @@ def _write_report(timeline: Phase1Timeline, export_summary: dict) -> None:
         lines.append(f"  {key}: {value}")
     lines.append("")
 
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text("\n".join(lines), encoding="utf-8")
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def run() -> None:
+def run(paths: Optional[ProjectPaths] = None) -> Phase1Timeline:
+    """Run Phase 1 end to end; return the placed timeline.
+
+    paths=None (the default) reads and writes the same locations as
+    before this parameter existed (Exports/, Meta/Debug/, Meta/Raw_Results,
+    all relative to the current working directory). Pass a ProjectPaths
+    to run against a different project's directory without chdir — the
+    web layer (icm/roadmap/01_web-ui) needs this to run jobs for several
+    projects without a shared, mutable "current directory".
+    """
     print("=" * 80)
     print("PHASE 1 PIPELINE")
     print("=" * 80)
 
-    validate_inputs()
+    validate_inputs(paths)
+
+    raw_results_dir = paths.raw_results_dir if paths else RAW_RESULTS_DIR
+    otio_path = paths.exports_dir / "Master_Aligned_Audio.otio" if paths else OTIO_PATH
+    xmeml_path = (
+        paths.exports_dir / "Master_Aligned_Audio_Premiere.xml" if paths else XMEML_PATH
+    )
+    report_path = paths.debug_dir / "phase1_report.txt" if paths else REPORT_PATH
+    segment_alignments_path = (
+        paths.segment_alignments_path if paths else SEGMENT_ALIGNMENTS_PATH
+    )
 
     print("[1] Loading recordings...")
-    recordings = load_all_recordings(str(RAW_RESULTS_DIR))
+    recordings = load_all_recordings(str(raw_results_dir))
     print(f"  {len(recordings)} recordings.")
 
     print("[2] Building recording alignments...")
-    segment_alignments = _load_by_id(SEGMENT_ALIGNMENTS_PATH, "segment_id")
+    segment_alignments = _load_by_id(segment_alignments_path, "segment_id")
     recording_alignment_list = build_all_recording_alignments(
         recordings,
         list(segment_alignments.values()),
@@ -167,7 +200,9 @@ def run() -> None:
     print(f"  {len(recording_alignments)} recordings have a coarse alignment.")
 
     print("[3] Placing recordings on the timeline...")
-    timeline = build_phase1_timeline(_build_inputs(recordings, recording_alignments))
+    timeline = build_phase1_timeline(
+        _build_inputs(recordings, recording_alignments, paths=paths)
+    )
     rate = timeline.speaking_rate
     if rate is None:
         print(f"  {timeline.warnings[0]}")
@@ -186,18 +221,19 @@ def run() -> None:
         TimelineExportSettings(fps=TIMELINE_FPS, timeline_name=TIMELINE_NAME),
     )
     result = build_otio_timeline_result(export)
-    write_otio(result.otio_timeline, str(OTIO_PATH))
-    write_xmeml(result.otio_timeline, str(XMEML_PATH))
-    print(f"  Wrote {OTIO_PATH} and {XMEML_PATH}.")
+    write_otio(result.otio_timeline, str(otio_path))
+    write_xmeml(result.otio_timeline, str(xmeml_path))
+    print(f"  Wrote {otio_path} and {xmeml_path}.")
 
     _write_report(timeline, {
         "clips written": result.clips_written,
         "clips skipped": result.clips_skipped,
         "missing media": ", ".join(result.missing_media) or "none",
         "frame rate (placeholder)": TIMELINE_FPS,
-    })
-    print(f"  Report: {REPORT_PATH}")
+    }, report_path=report_path)
+    print(f"  Report: {report_path}")
     print("=" * 80)
+    return timeline
 
 
 if __name__ == "__main__":

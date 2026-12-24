@@ -32,6 +32,7 @@ from engine.transcript_collection_storage import (
     upsert_correction,
 )
 from engine.find_affected_segments import find_affected_segments
+from engine.recording_alignment_builder import is_usable_segment_alignment
 from engine.rebuild_corrected_segments import rebuild_corrected_segments
 
 
@@ -57,16 +58,17 @@ def _save_segment_metadata(segment_metadata, path=SEGMENT_METADATA):
 
 
 def get_master_context(database, alignment, window=30):
-    # Get the actual length of id_to_word
-    word_count = len(database.id_to_word)
-    
-    # Build master words list
-    master_words = [database.id_to_word[i] for i in range(word_count)]
-    
+    # database.id_to_word is a deduped vocabulary (word id -> string), not
+    # the master script in order; master_word_ids is the actual per-position
+    # sequence of vocab ids, and master_start/master_end are positions into
+    # THAT -- indexing id_to_word directly by position produced word salad.
+    word_count = len(database.master_word_ids)
+
     lo = max(0, alignment.master_start - window)
-    hi = min(len(master_words), alignment.master_end + 1 + window)
-    
-    return " ".join(master_words[lo:hi])
+    hi = min(word_count, alignment.master_end + 1 + window)
+
+    master_words = [database.id_to_word[wid] for wid in database.master_word_ids[lo:hi]]
+    return " ".join(master_words)
 
 
 
@@ -78,10 +80,14 @@ def _resolve_master_context(segment_id, alignments_by_segment, database, window=
     unknown phrase inside the same segment shares this same window.
 
     Returns a placeholder string if the segment has no alignment on
-    record (e.g. alignment failed validation, or hasn't been run yet).
+    record (e.g. alignment failed validation, or hasn't been run yet),
+    or if its alignment isn't "usable" (same verified/coherent bar the
+    chain-timeline pipeline applies before trusting master_start/
+    master_end for anything -- an unverified or incoherent alignment
+    would show the wrong script text here too).
     """
     alignment = alignments_by_segment.get(segment_id)
-    if alignment is None:
+    if alignment is None or not is_usable_segment_alignment(alignment):
         return "(no alignment found for this segment)"
 
     return get_master_context(database, alignment, window=window)

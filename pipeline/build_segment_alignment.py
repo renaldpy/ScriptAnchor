@@ -108,38 +108,20 @@ def build_enriched_json(alignment, segment):
     return record
 
 
-def segment_alignment():
+def _align_recordings(recordings, database):
+    """Pure computation: align every (recording_file, segments) pair given.
 
-    # --------------------------------------------------
-    # Load data
-    # --------------------------------------------------
-
-    with open(DATABASE, "rb") as f:
-        database = pickle.load(f)
-
-    with open(SEGMENTS, "rb") as f:
-        segments = pickle.load(f)
-
-    # --------------------------------------------------
-    # Group by recording -- this is the actual architectural change.
-    # Everything below this point still ultimately produces one
-    # (Alignment, SegmentAlignment) pair per real Whisper segment,
-    # exactly as before, so the rest of this function is close to
-    # unchanged.
-    # --------------------------------------------------
-
-    recordings = group_segments_by_recording(segments)
-
+    Returns (debug_alignments, segment_alignments, recording_alignments,
+    failed_segments) -- the same four accumulators segment_alignment()
+    always built, just not tied to "every recording in the project" so a
+    scoped re-run (realign_recordings) can reuse the identical loop.
+    """
     debug_alignments = []
     segment_alignments = []
     recording_alignments = []
     failed_segments = []
 
     total_recordings = len(recordings)
-
-    # --------------------------------------------------
-    # Align every recording
-    # --------------------------------------------------
 
     for i, (recording_file, recording_segments) in enumerate(recordings.items(), start=1):
 
@@ -164,10 +146,6 @@ def segment_alignment():
 
         for alignment, seg_alignment in per_segment_results:
 
-            # ----------------------------------------------
-            # Validation checks (unchanged, per real segment)
-            # ----------------------------------------------
-
             valid = validate_alignment(
                 seg_alignment.segment_id,
                 alignment,
@@ -180,6 +158,74 @@ def segment_alignment():
 
             debug_alignments.append(alignment)
             segment_alignments.append(seg_alignment)
+
+    return debug_alignments, segment_alignments, recording_alignments, failed_segments
+
+
+def _load_existing(path):
+    try:
+        with open(path, "rb") as f:
+            return pickle.load(f)
+    except FileNotFoundError:
+        return []
+
+
+def _merge(existing: list, new: list, is_stale) -> list:
+    """Keep existing entries the scoped re-run didn't touch, then append
+    the freshly computed ones -- a scoped realign_recordings() replaces
+    only the targeted recordings' entries, leaving every other
+    recording's prior alignment output exactly as it was."""
+    return [item for item in existing if not is_stale(item)] + new
+
+
+def realign_recordings(recording_files=None):
+    """Align recordings and write the usual outputs.
+
+    recording_files=None (the default, what segment_alignment() below
+    calls) aligns every recording in the project -- unchanged behaviour.
+
+    Given a set of recording_files, only those are re-aligned; their old
+    entries in the existing on-disk outputs are replaced, every other
+    recording's entries are left untouched and carried forward. This is
+    what the web review-correction flow uses after a correction changes
+    only a few segments' text: redoing every recording's alignment for a
+    handful of changed segments would be needless, expensive rework.
+    """
+
+    with open(DATABASE, "rb") as f:
+        database = pickle.load(f)
+
+    with open(SEGMENTS, "rb") as f:
+        segments = pickle.load(f)
+
+    recordings = group_segments_by_recording(segments)
+    scoped = recording_files is not None
+    if scoped:
+        recordings = {
+            name: segs for name, segs in recordings.items()
+            if name in recording_files
+        }
+
+    new_debug, new_segment, new_recording, failed_segments = _align_recordings(recordings, database)
+
+    if scoped:
+        debug_alignments = _load_existing(DEBUG_OUTPUT)
+        segment_alignments = _load_existing(OUTPUT)
+        recording_alignments = _load_existing(RECORDING_OUTPUT)
+
+        segment_map = {s.id: s for s in segments}
+        stale_segment_ids = {
+            sid for sid, seg in segment_map.items()
+            if seg.recording_file in recording_files
+        }
+
+        debug_alignments = _merge(debug_alignments, new_debug, lambda a: a.segment_id in stale_segment_ids)
+        segment_alignments = _merge(segment_alignments, new_segment, lambda a: a.segment_id in stale_segment_ids)
+        recording_alignments = _merge(
+            recording_alignments, new_recording, lambda r: r.recording_file in recording_files
+        )
+    else:
+        debug_alignments, segment_alignments, recording_alignments = new_debug, new_segment, new_recording
 
     # --------------------------------------------------
     # Save debug pickle (unchanged format)
@@ -297,7 +343,10 @@ def segment_alignment():
     print("=" * 80)
     print("Finished")
     print("=" * 80)
-    print(f"Recordings         : {total_recordings}")
+    if scoped:
+        print(f"Realigned          : {len(recordings)} recording(s)")
+    else:
+        print(f"Recordings         : {len(recordings)}")
     print(f"Recording Alignments: {len(recording_alignments)}")
     print(f"Debug Alignments   : {len(debug_alignments)}")
     print(f"Segment Alignments : {len(segment_alignments)}")
@@ -307,6 +356,10 @@ def segment_alignment():
         print(f"Failed IDs         : {failed_segments}")
 
     print("=" * 80)
+
+
+def segment_alignment():
+    realign_recordings(recording_files=None)
 
 
 if __name__ == "__main__":

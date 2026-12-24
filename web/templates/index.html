@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ScriptAnchor</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="sa-window">
+
+  <!-- ── Titlebar ────────────────────────────────────────────────────────── -->
+  <div class="sa-titlebar">
+    <div class="sa-traffic-lights">
+      <span class="dot dot--close"></span>
+      <span class="dot dot--min"></span>
+      <span class="dot dot--max"></span>
+    </div>
+
+    <a class="sa-app-name" href="/" style="text-decoration:none;color:inherit;">ScriptAnchor</a>
+
+    <!-- Pipeline stepper — centered -->
+    <div class="sa-stepper">
+      <div class="sa-step sa-step--active">
+        <span class="step-node">01</span>
+        <span class="step-label">Auth</span>
+      </div>
+      <div class="sa-step-line"></div>
+      <div class="sa-step">
+        <span class="step-node">02</span>
+        <span class="step-label">Source</span>
+      </div>
+      <div class="sa-step-line"></div>
+      <div class="sa-step">
+        <span class="step-node">03</span>
+        <span class="step-label">Script</span>
+      </div>
+      <div class="sa-step-line"></div>
+      <div class="sa-step sa-step--run">
+        <span class="step-node">▶</span>
+        <span class="step-label">Run</span>
+      </div>
+    </div>
+
+    <!-- Run action — top right -->
+    <div class="sa-titlebar-right">
+      <span class="sa-status-badge" id="pipeline-status">Ready</span>
+      {% if not running %}
+      <button type="submit" form="pipeline-form" class="run-btn" id="run-btn">
+        Run <span class="run-btn-arrow">→</span>
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- ── App body ─────────────────────────────────────────────────────────── -->
+  <div class="sa-body">
+
+    <!-- ── Sidebar ──────────────────────────────────────────────────────── -->
+    <nav class="sa-sidebar">
+      <div class="sa-sidebar-section">
+        <span class="sidebar-section-label">Pipeline Stages</span>
+
+        <a class="sa-nav-item sa-nav-item--active" href="#stage-01">
+          <span class="nav-chip nav-chip--amber">01</span>
+          <div class="nav-info">
+            <span class="nav-title">HF Token</span>
+            <span class="nav-meta">Authentication</span>
+          </div>
+          <span class="nav-status nav-status--warn" id="nav-status-01">Required</span>
+        </a>
+
+        <a class="sa-nav-item" href="#stage-02">
+          <span class="nav-chip nav-chip--orange">02</span>
+          <div class="nav-info">
+            <span class="nav-title">Recordings</span>
+            <span class="nav-meta">Source files</span>
+          </div>
+          <span class="nav-status" id="nav-status-02">Pending</span>
+        </a>
+
+        <a class="sa-nav-item" href="#stage-03">
+          <span class="nav-chip nav-chip--indigo">03</span>
+          <div class="nav-info">
+            <span class="nav-title">Script</span>
+            <span class="nav-meta">Master document</span>
+          </div>
+          <span class="nav-status" id="nav-status-03">Pending</span>
+        </a>
+      </div>
+
+      <div class="sa-sidebar-footer">
+        <div class="sa-pipeline-info">
+          <span class="info-label">Model</span>
+          <span class="info-value">large-v3</span>
+        </div>
+        <div class="sa-pipeline-info">
+          <span class="info-label">Output</span>
+          <span class="info-value">OTIO / FCPXML</span>
+        </div>
+        <div class="sa-pipeline-info">
+          <span class="info-label">Engine</span>
+          <span class="info-value">WhisperX</span>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ── Content ────────────────────────────────────────────────────────── -->
+    <div class="sa-content" id="sa-content">
+
+      {% if running %}
+      <!-- Progress / log view -->
+      <div id="progress-panel">
+        <h2>Pipeline running…</h2>
+        <pre class="log-box" id="log-box">Connecting…</pre>
+      </div>
+      <script>window.addEventListener('DOMContentLoaded', startLogStream);</script>
+
+      {% else %}
+
+      {% if error %}
+      <div class="err"><code>{{ error }}</code></div>
+      {% endif %}
+
+      <form id="pipeline-form" onsubmit="submitForm(event)" autocomplete="off">
+
+        <!-- ── Stage 01: Authentication ─────────────────────────────────── -->
+        <div class="sa-panel sa-panel--amber" id="stage-01">
+          <div class="panel-header">
+            <span class="panel-chip panel-chip--amber">01</span>
+            <div class="panel-header-text">
+              <h2 class="panel-title">Authentication</h2>
+              <p class="panel-desc">HuggingFace access token for pyannote speaker diarization</p>
+            </div>
+            <span class="panel-status panel-status--warn">Required</span>
+          </div>
+          <div class="panel-body">
+            <label class="field">
+              <span class="label">HF Token</span>
+              <input type="password" name="hf_token" id="hf-token"
+                     value="{{ hf_token }}"
+                     placeholder="hf_…" autocomplete="off" spellcheck="false"
+                     oninput="updateNavStatus('nav-status-01', this.value.length > 3)">
+              <span class="hint">Stays on this machine. Required to download pyannote models from HuggingFace Hub.</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ── Stage 02: Recordings ──────────────────────────────────────── -->
+        <div class="sa-panel sa-panel--orange" id="stage-02">
+          <div class="panel-header">
+            <span class="panel-chip panel-chip--orange">02</span>
+            <div class="panel-header-text">
+              <h2 class="panel-title">Recordings</h2>
+              <p class="panel-desc">Source .m4a audio files to transcribe, align, and place</p>
+            </div>
+            <div class="method-tabs" role="tablist">
+              <button type="button" class="method-tab active"
+                      data-panel="rec-path" role="tab" aria-selected="true">Path</button>
+              <button type="button" class="method-tab"
+                      data-panel="rec-upload" role="tab" aria-selected="false">Upload</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <!-- Path input -->
+            <div id="rec-path" class="method-panel">
+              <label class="field">
+                <span class="label">Folder path</span>
+                <input type="text" name="recordings_dir" id="recordings-path"
+                       value="{{ recordings_dir }}"
+                       placeholder="C:\Users\you\Narration\Takes"
+                       oninput="updateNavStatus('nav-status-02', this.value.trim().length > 0)">
+                <span class="hint">Full path to the directory containing your .m4a recording files.</span>
+              </label>
+            </div>
+            <!-- Upload input -->
+            <div id="rec-upload" class="method-panel" hidden>
+              <div class="drop-zone" id="rec-drop-zone">
+                <input type="file" id="rec-files" name="recordings_files"
+                       multiple accept=".m4a" webkitdirectory
+                       onchange="onRecFilesChange(this)">
+                <svg class="drop-zone-icon" width="28" height="28" viewBox="0 0 24 24"
+                     fill="none" stroke="currentColor" stroke-width="1.5"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h3.586a1 1 0 0 1 .707.293L10.707 6.7A1 1 0 0 0 11.414 7H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+                </svg>
+                <p class="drop-zone-text">Select recordings folder — <strong>Browse</strong></p>
+                <span class="file-status" id="rec-status" hidden></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── Stage 03: Master Script ───────────────────────────────────── -->
+        <div class="sa-panel sa-panel--indigo" id="stage-03">
+          <div class="panel-header">
+            <span class="panel-chip panel-chip--indigo">03</span>
+            <div class="panel-header-text">
+              <h2 class="panel-title">Master Script</h2>
+              <p class="panel-desc">Full narration transcript for alignment reference</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <!-- File drop zone -->
+            <div class="drop-zone drop-zone--compact" id="script-drop-zone">
+              <input type="file" id="script-file" accept=".txt,.md"
+                     onchange="onScriptFileChange(this)">
+              <svg class="drop-zone-icon" width="20" height="20" viewBox="0 0 24 24"
+                   fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/>
+                <polyline points="14,2 14,8 20,8"/>
+                <line x1="16" y1="13" x2="8" y2="13"/>
+                <line x1="16" y1="17" x2="8" y2="17"/>
+                <line x1="10" y1="9"  x2="8" y2="9"/>
+              </svg>
+              <p class="drop-zone-text">Drop .txt / .md — or <strong>browse</strong></p>
+              <span class="file-status" id="script-status" hidden></span>
+            </div>
+
+            <div class="or-divider">or paste</div>
+
+            <label class="field">
+              <textarea name="master_script" id="master-script" rows="10"
+                        placeholder="Paste the full narration script here…"
+                        oninput="updateNavStatus('nav-status-03', this.value.trim().length > 0)">{{ master_script }}</textarea>
+              <span class="hint">Complete transcript — every take is matched against this, in delivery order.</span>
+            </label>
+          </div>
+        </div>
+
+      </form>
+
+      <div id="result"></div>
+      {% endif %}
+
+    </div><!-- .sa-content -->
+  </div><!-- .sa-body -->
+</div><!-- .sa-window -->
+
+<script>
+/* ── Sidebar nav status updates ─────────────────────────────────────────── */
+function updateNavStatus(id, filled) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  if (filled) {
+    el.textContent = 'Set';
+    el.className = 'nav-status nav-status--ok';
+  } else {
+    el.textContent = id === 'nav-status-01' ? 'Required' : 'Pending';
+    el.className = 'nav-status' + (id === 'nav-status-01' ? ' nav-status--warn' : '');
+  }
+}
+/* Seed from pre-filled values */
+(function() {
+  var tok = document.getElementById('hf-token');
+  if (tok && tok.value.length > 3) updateNavStatus('nav-status-01', true);
+  var rp = document.getElementById('recordings-path');
+  if (rp && rp.value.trim().length > 0) updateNavStatus('nav-status-02', true);
+  var ms = document.getElementById('master-script');
+  if (ms && ms.value.trim().length > 0) updateNavStatus('nav-status-03', true);
+})();
+
+/* ── Sidebar nav active scroll-spy ─────────────────────────────────────── */
+(function() {
+  var navItems = document.querySelectorAll('.sa-nav-item');
+  var panels   = document.querySelectorAll('.sa-panel[id]');
+  var content  = document.getElementById('sa-content');
+  if (!content || !panels.length) return;
+
+  content.addEventListener('scroll', function() {
+    var scrollTop = content.scrollTop;
+    var active = panels[0].id;
+    panels.forEach(function(p) {
+      if (p.offsetTop - 80 <= scrollTop) active = p.id;
+    });
+    navItems.forEach(function(item) {
+      var href = item.getAttribute('href');
+      var isActive = href === '#' + active;
+      item.classList.toggle('sa-nav-item--active', isActive);
+    });
+  }, { passive: true });
+
+  navItems.forEach(function(item) {
+    item.addEventListener('click', function(e) {
+      e.preventDefault();
+      var target = document.querySelector(item.getAttribute('href'));
+      if (target && content) content.scrollTo({ top: target.offsetTop - 24, behavior: 'smooth' });
+    });
+  });
+})();
+
+/* ── Method tab toggle ──────────────────────────────────────────────────── */
+document.querySelectorAll('.method-tab').forEach(function(btn) {
+  btn.addEventListener('click', function() {
+    var tabs   = btn.closest('.method-tabs');
+    var panel  = btn.closest('.sa-panel');
+
+    tabs.querySelectorAll('.method-tab').forEach(function(t) {
+      t.classList.remove('active');
+      t.setAttribute('aria-selected', 'false');
+    });
+    btn.classList.add('active');
+    btn.setAttribute('aria-selected', 'true');
+
+    var target = btn.dataset.panel;
+    panel.querySelectorAll('.method-panel').forEach(function(p) {
+      p.hidden = (p.id !== target);
+    });
+
+    if (target === 'rec-upload') {
+      document.getElementById('recordings-path').value = '';
+      updateNavStatus('nav-status-02', false);
+    } else {
+      var fi = document.getElementById('rec-files');
+      if (fi) fi.value = '';
+      var st = document.getElementById('rec-status');
+      if (st) { st.hidden = true; st.textContent = ''; }
+    }
+  });
+});
+
+/* ── Recordings folder picker ───────────────────────────────────────────── */
+function onRecFilesChange(input) {
+  var status = document.getElementById('rec-status');
+  var m4a = Array.from(input.files).filter(function(f) {
+    return f.name.toLowerCase().endsWith('.m4a');
+  });
+  var msg = m4a.length === 0
+    ? 'No .m4a files found'
+    : m4a.length + ' .m4a file' + (m4a.length !== 1 ? 's' : '') + ' selected';
+  status.textContent = '\u2713 ' + msg;
+  status.hidden = false;
+  updateNavStatus('nav-status-02', m4a.length > 0);
+}
+
+/* ── Script file → textarea ─────────────────────────────────────────────── */
+function onScriptFileChange(input) {
+  var file   = input.files[0];
+  var status = document.getElementById('script-status');
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function(e) {
+    var ta = document.getElementById('master-script');
+    ta.value = e.target.result;
+    status.textContent = '\u2713 ' + file.name;
+    status.hidden = false;
+    updateNavStatus('nav-status-03', true);
+  };
+  reader.readAsText(file);
+}
+
+/* ── Drag-over highlight ────────────────────────────────────────────────── */
+['rec-drop-zone', 'script-drop-zone'].forEach(function(id) {
+  var zone = document.getElementById(id);
+  if (!zone) return;
+  zone.addEventListener('dragover', function(e) { e.preventDefault(); zone.classList.add('drag-over'); });
+  ['dragleave', 'drop'].forEach(function(ev) {
+    zone.addEventListener(ev, function() { zone.classList.remove('drag-over'); });
+  });
+});
+
+/* ── Form submit ────────────────────────────────────────────────────────── */
+function submitForm(event) {
+  event.preventDefault();
+  var btn = document.getElementById('run-btn');
+  var badge = document.getElementById('pipeline-status');
+  if (btn) { btn.disabled = true; btn.textContent = 'Starting…'; }
+  if (badge) { badge.textContent = 'Running'; badge.style.color = '#CC8800'; }
+
+  var fd = new FormData(document.getElementById('pipeline-form'));
+  fetch('/run', { method: 'POST', body: fd })
+    .then(function(r) { return r.text(); })
+    .then(function(html) {
+      document.getElementById('result').innerHTML = html;
+      startLogStream();
+    })
+    .catch(function(err) {
+      if (btn) { btn.disabled = false; btn.innerHTML = 'Run <span class="run-btn-arrow">\u2192</span>'; }
+      if (badge) { badge.textContent = 'Error'; badge.style.color = '#DC2626'; }
+      document.getElementById('result').innerHTML =
+        '<div class="err"><code>' + err + '</code></div>';
+    });
+}
+
+/* ── SSE log stream ─────────────────────────────────────────────────────── */
+var COVERAGE_PALETTE = [
+  '#CC8800', '#C55221', '#16A34A', '#2563EB', '#9333EA',
+  '#DB2777', '#0D9488', '#CA8A04', '#64748B', '#DC2626'
+];
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function basename(path) {
+  return String(path).split(/[\\/]/).pop();
+}
+
+function recRowId(file) {
+  return 'rec-row-' + btoa(unescape(encodeURIComponent(file))).replace(/[^a-zA-Z0-9]/g, '');
+}
+
+function renderWordCoverage(masterScript, coverage) {
+  if (!masterScript || !coverage || !coverage.length) return '';
+  var words = masterScript.split(/\s+/).filter(function(w) { return w.length > 0; });
+
+  var files = [];
+  coverage.forEach(function(c) {
+    if (files.indexOf(c.recording_file) === -1) files.push(c.recording_file);
+  });
+  var colorByFile = {};
+  files.forEach(function(f, i) { colorByFile[f] = COVERAGE_PALETTE[i % COVERAGE_PALETTE.length]; });
+
+  // Every word index keeps the list of EVERY recording that covers it --
+  // takes/recordings can overlap the same script range, so a word is not
+  // owned by a single recording the way a naive sweep (first span wins,
+  // later overlapping ones clipped or dropped) would assume.
+  var byWord = words.map(function() { return []; });
+  coverage.forEach(function(span) {
+    var start = Math.max(0, span.master_first_word);
+    var end = Math.min(words.length - 1, span.master_last_word);
+    for (var w = start; w <= end; w++) byWord[w].push(span);
+  });
+
+  var fmtSecs = function(s) { return (Math.round(s * 10) / 10).toFixed(1) + 's'; };
+  var sameSpans = function(a, b) {
+    if (a.length !== b.length) return false;
+    for (var k = 0; k < a.length; k++) if (a[k] !== b[k]) return false;
+    return true;
+  };
+
+  var parts = [];
+  var i = 0;
+  while (i < words.length) {
+    var spans = byWord[i];
+    if (!spans.length) {
+      var j = i;
+      while (j < words.length && !byWord[j].length) j++;
+      parts.push(escapeHtml(words.slice(i, j).join(' ')) + ' ');
+      i = j;
+      continue;
+    }
+    var j = i + 1;
+    while (j < words.length && sameSpans(byWord[j], spans)) j++;
+    var color = colorByFile[spans[0].recording_file];
+    var tooltip = spans.map(function(s) {
+      return basename(s.recording_file) + ' \u00b7 ' + fmtSecs(s.source_start) + '\u2013' + fmtSecs(s.source_end);
+    }).join(', ');
+    var rowIds = spans.map(function(s) { return recRowId(s.recording_file); }).join(',');
+    var seeks = spans.map(function(s) { return s.source_start; }).join(',');
+    parts.push(
+      '<span class="word-span' + (spans.length > 1 ? ' word-span-overlap' : '') + '" ' +
+      'style="background:' + color + '33;border-bottom:2px solid ' + color + '" ' +
+      'data-tooltip="' + escapeHtml(tooltip) + '" ' +
+      'data-rec-rows="' + rowIds + '" ' +
+      'data-rec-seeks="' + seeks + '">' +
+      escapeHtml(words.slice(i, j).join(' ')) +
+      '</span> '
+    );
+    i = j;
+  }
+
+  var rows = files.map(function(f) {
+    return (
+      '<div class="recording-row" id="' + recRowId(f) + '">' +
+        '<span class="recording-swatch" style="background:' + colorByFile[f] + '"></span>' +
+        '<span class="recording-name">' + escapeHtml(basename(f)) + '</span>' +
+        '<audio class="recording-player" controls preload="none" ' +
+          'data-src="/audio/' + encodeURIComponent(basename(f)) + '"></audio>' +
+      '</div>'
+    );
+  }).join('');
+
+  return (
+    '<div class="word-coverage">' +
+      '<h2>Script coverage</h2>' +
+      '<div class="word-coverage-box" id="coverage-box">' + parts.join('') + '</div>' +
+      '<div class="recording-rows" id="recording-rows">' + rows + '</div>' +
+    '</div>'
+  );
+}
+
+// Lazy-load recording audio: hundreds of recordings can mean tens of GB, so
+// an <audio> only gets its real src (and thus opens a connection) once it's
+// actually in view or about to be seeked -- not all at once on render.
+// renderWordCoverage()'s markup is injected into the DOM well after page
+// load (on pipeline completion), so this is called again each time that
+// happens, not just once at script start.
+function ensureLoaded(audio) {
+  if (audio.src || !audio.dataset.src) return;
+  audio.src = audio.dataset.src;
+  audio.load(); // preload="none" won't fetch on its own from a src assignment
+}
+var lazyAudioObserver = ('IntersectionObserver' in window)
+  ? new IntersectionObserver(function(entries) {
+      entries.forEach(function(entry) {
+        if (!entry.isIntersecting) return;
+        ensureLoaded(entry.target);
+        lazyAudioObserver.unobserve(entry.target);
+      });
+    })
+  : null;
+function attachLazyAudio() {
+  document.querySelectorAll('.recording-player[data-src]').forEach(function(audio) {
+    if (lazyAudioObserver) lazyAudioObserver.observe(audio);
+    else ensureLoaded(audio); // no IntersectionObserver support: fall back to eager load
+  });
+}
+
+(function() {
+  attachLazyAudio();
+
+  var tip = null;
+  function ensureTip() {
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.className = 'coverage-tooltip';
+      document.body.appendChild(tip);
+    }
+    return tip;
+  }
+  document.addEventListener('mouseover', function(e) {
+    var el = e.target.closest && e.target.closest('.word-span');
+    if (!el) return;
+    var t = ensureTip();
+    t.textContent = el.getAttribute('data-tooltip') || '';
+    t.style.display = 'block';
+  });
+  document.addEventListener('mousemove', function(e) {
+    if (!tip || tip.style.display !== 'block') return;
+    var hovering = e.target.closest && e.target.closest('.word-span');
+    if (!hovering) { tip.style.display = 'none'; return; }
+    tip.style.left = (e.clientX + 12) + 'px';
+    tip.style.top = (e.clientY + 12) + 'px';
+  });
+  document.addEventListener('mouseout', function(e) {
+    var el = e.target.closest && e.target.closest('.word-span');
+    if (el && tip) tip.style.display = 'none';
+  });
+  document.addEventListener('click', function(e) {
+    var el = e.target.closest && e.target.closest('.word-span');
+    if (!el) return;
+    var rowIds = (el.getAttribute('data-rec-rows') || '').split(',').filter(Boolean);
+    var seeks = (el.getAttribute('data-rec-seeks') || '').split(',').map(parseFloat);
+    rowIds.forEach(function(rowId, idx) {
+      var row = document.getElementById(rowId);
+      if (!row) return;
+      if (idx === 0) row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      row.classList.add('recording-row-flash');
+      setTimeout(function() { row.classList.remove('recording-row-flash'); }, 1200);
+      var audio = row.querySelector('audio');
+      var seek = seeks[idx];
+      if (audio && !isNaN(seek)) {
+        ensureLoaded(audio);
+        if (audio.readyState > 0) {
+          audio.currentTime = seek;
+        } else {
+          audio.addEventListener('loadedmetadata', function once() {
+            audio.currentTime = seek;
+            audio.removeEventListener('loadedmetadata', once);
+          });
+        }
+      }
+    });
+  });
+})();
+
+function loadReviewPanel() {
+  fetch('/review').then(function(r) { return r.text(); }).then(function(html) {
+    var container = document.getElementById('progress-panel') || document.getElementById('result');
+    if (container) container.innerHTML = html;
+  });
+}
+
+function submitReview(event, form) {
+  event.preventDefault();
+  fetch('/review/apply', { method: 'POST', body: new FormData(form) })
+    .then(function(r) { return r.text(); })
+    .then(function(html) {
+      var container = document.getElementById('progress-panel') || document.getElementById('result');
+      if (container) container.innerHTML = html;
+    });
+  return false;
+}
+
+function continueAfterReview() {
+  fetch('/review/continue', { method: 'POST' })
+    .then(function(r) { return r.text(); })
+    .then(function(html) {
+      var container = document.getElementById('progress-panel') || document.getElementById('result');
+      if (container) container.innerHTML = html;
+      startLogStream();
+    });
+}
+
+function startLogStream() {
+  var box   = document.getElementById('log-box');
+  var badge = document.getElementById('pipeline-status');
+  if (!box) return;
+  var src   = new EventSource('/stream');
+  var first = true;
+
+  src.onmessage = function(e) {
+    var msg;
+    try { msg = JSON.parse(e.data); } catch(x) { return; }
+    if (first) { box.textContent = ''; first = false; }
+
+    if (msg.__review__) {
+      src.close();
+      if (badge) { badge.textContent = 'Review'; badge.style.color = '#CC8800'; }
+      loadReviewPanel();
+      return;
+    }
+
+    if (msg.__done__) {
+      src.close();
+      if (badge) { badge.textContent = 'Done'; badge.style.color = '#059669'; }
+      var outputs = msg.outputs || [];
+      var links = outputs.map(function(p) {
+        var name = p.split(/[\\/]/).pop();
+        return '<li><a href="/download?path=' + encodeURIComponent(p) + '">' + name + '</a></li>';
+      }).join('');
+      var container = document.getElementById('progress-panel') || document.getElementById('result');
+      if (container) {
+        container.innerHTML =
+          '<div id="done-panel">' +
+            '<h2>\u2713 Pipeline Complete</h2>' +
+            (links ? '<ul class="download-list">' + links + '</ul>' : '') +
+            '<button class="btn-secondary" onclick="location.reload()">Run again</button>' +
+          '</div>' +
+          renderWordCoverage(msg.master_script, msg.word_coverage) +
+          '<pre class="log-box" style="margin-top:1rem">' +
+            box.textContent.replace(/</g, '&lt;') +
+          '</pre>';
+        attachLazyAudio();
+      }
+      return;
+    }
+
+    if (msg.__error__) {
+      src.close();
+      if (badge) { badge.textContent = 'Error'; badge.style.color = '#DC2626'; }
+      box.textContent += '\n\n[ERROR] ' + (msg.message || 'pipeline failed');
+      return;
+    }
+
+    box.textContent += (msg.line || '') + '\n';
+    box.scrollTop = box.scrollHeight;
+  };
+
+  src.onerror = function() { src.close(); if (box) box.textContent += '\n[connection lost]'; };
+}
+</script>
+
+<!-- impeccable-live-start -->
+<script src="http://localhost:8400/live.js?token=7c1b6ac5-e693-4e79-8a64-1d92e39580cd"></script>
+<!-- impeccable-live-end -->
+</body>
+</html>

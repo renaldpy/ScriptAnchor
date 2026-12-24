@@ -1,3 +1,21 @@
+# ICM workspace
+icm/
+
+# Graphify output
+graphify-out/
+
+# Local agent/tooling scratch (not project source)
+.agents/
+.claude/
+.impeccable/
+.ua/
+_council/
+skills-lock.json
+docs/superpowers/
+
+# Local web config (contains API tokens)
+.web_config.json
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
